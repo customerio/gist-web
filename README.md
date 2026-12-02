@@ -86,6 +86,14 @@ consequence. On a page that has both embeds and in-app messaging, still call
 `setup()` first — otherwise the auto-init wins and delivery never starts (the SDK
 warns when that happens).
 
+## 📥 Notification inbox
+
+When the workspace's inbox is published, the SDK draws a bell and panel for
+messages written in the visual inbox editor. Sites that draw their own inbox can
+turn these off with `Gist.setup({ hideInboxUI: true })`. Inbox messages are still
+delivered and stored, so `Gist.getInboxMessages()` and the `messageInboxUpdated`
+event keep working.
+
 ## 🧪 Development
 
 ### Local Testing

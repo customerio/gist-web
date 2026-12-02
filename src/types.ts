@@ -19,6 +19,8 @@ export interface GistConfig {
   useAnonymousSession?: boolean;
   isPreviewSession?: boolean;
   colorScheme?: ColorScheme;
+  /** Hides the inbox bell and panel. Inbox messages are still delivered and stored. */
+  hideInboxUI?: boolean;
 }
 
 export interface GistMessage {

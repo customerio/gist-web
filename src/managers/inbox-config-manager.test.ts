@@ -8,9 +8,11 @@ import { fetchBrandingIfNeeded, getBranding } from './branding-manager';
 import { fetchTemplatesIfNeeded, getTemplates } from './templates-manager';
 import { initializeInboxComponent } from './inbox-component-manager';
 import { settings } from '../services/settings';
+import Gist from '../gist';
 import type { NetworkResponse } from '../services/network';
 
 vi.mock('../utilities/log', () => ({ log: vi.fn() }));
+vi.mock('../gist', () => ({ default: { config: { hideInboxUI: false } } }));
 vi.mock('./branding-manager', () => ({
   fetchBrandingIfNeeded: vi.fn(() => Promise.resolve()),
   getBranding: vi.fn(() => null),
@@ -36,6 +38,7 @@ function makeResponse(headers: Record<string, string> = {}): NetworkResponse {
 describe('inbox-config-manager', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    Gist.config.hideInboxUI = false;
   });
 
   describe('processInboxConfig', () => {
@@ -95,6 +98,16 @@ describe('inbox-config-manager', () => {
       expect(fetchTemplatesIfNeeded).not.toHaveBeenCalled();
     });
 
+    it('stores the flag but skips the fetch and the inbox UI when hideInboxUI is set', async () => {
+      Gist.config.hideInboxUI = true;
+
+      await processInboxConfig(makeResponse({ 'x-cio-inbox-enabled': 'true' }));
+
+      expect(settings.setInboxEnabledFlag).toHaveBeenCalledWith(true);
+      expect(fetchBrandingIfNeeded).not.toHaveBeenCalled();
+      expect(initializeInboxComponent).not.toHaveBeenCalled();
+    });
+
     it('does not fetch when response is undefined', async () => {
       await processInboxConfig(undefined);
 
@@ -118,6 +131,16 @@ describe('inbox-config-manager', () => {
 
     it('does not initialize when inbox is not enabled', async () => {
       vi.mocked(settings.inboxEnabled).mockReturnValue(false);
+
+      await initializeInboxFromCache();
+
+      expect(initializeInboxComponent).not.toHaveBeenCalled();
+      expect(fetchBrandingIfNeeded).not.toHaveBeenCalled();
+    });
+
+    it('does not initialize or fetch when hideInboxUI is set', async () => {
+      Gist.config.hideInboxUI = true;
+      vi.mocked(settings.inboxEnabled).mockReturnValue(true);
 
       await initializeInboxFromCache();
 
