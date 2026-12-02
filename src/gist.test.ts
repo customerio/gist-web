@@ -190,6 +190,7 @@ describe('Gist', () => {
       expect(Gist.config.useAnonymousSession).toBe(false);
       expect(Gist.config.siteId).toBe('test-site');
       expect(Gist.config.colorScheme).toBe('default');
+      expect(Gist.config.hideInboxUI).toBe(false);
     });
 
     it('respects provided config values', async () => {
@@ -200,9 +201,11 @@ describe('Gist', () => {
           experiments: true,
           useAnonymousSession: true,
           colorScheme: 'system',
+          hideInboxUI: true,
         })
       );
 
+      expect(Gist.config.hideInboxUI).toBe(true);
       expect(Gist.config.env).toBe('dev');
       expect(Gist.config.logging).toBe(true);
       expect(Gist.config.experiments).toBe(true);
