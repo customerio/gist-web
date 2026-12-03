@@ -66,6 +66,7 @@ vi.mock('../managers/inbox-config-manager', () => ({
 }));
 
 vi.mock('./settings', () => ({
+  realtimeApiEndpoint: () => 'https://realtime.cloud.gist.build',
   settings: {
     GIST_QUEUE_REALTIME_API_ENDPOINT: {
       prod: 'https://realtime.cloud.gist.build',

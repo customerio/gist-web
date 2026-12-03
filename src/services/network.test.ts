@@ -14,6 +14,7 @@ vi.mock('../gist', () => ({
 }));
 
 vi.mock('./settings', () => ({
+  queueApiEndpoint: () => 'https://consumer.cloud.gist.build',
   settings: {
     GIST_QUEUE_API_ENDPOINT: {
       prod: 'https://consumer.cloud.gist.build',

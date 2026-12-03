@@ -107,6 +107,7 @@ export default class Gist {
       experiments: config.experiments ?? false,
       colorScheme: config.colorScheme ?? 'default',
       embedOnly: config.embedOnly ?? false,
+      endpoints: config.endpoints,
     };
     this.currentMessages = [];
     clearAllTooltipHandles();

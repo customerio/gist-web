@@ -27,6 +27,9 @@ vi.mock('../services/log-service', () => ({
 }));
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'mock-uuid') }));
 vi.mock('../services/settings', () => ({
+  engineApiEndpoint: () => 'https://api.test',
+  rendererBaseUrl: () => 'https://view.test',
+  rendererOrigin: () => 'https://renderer.test',
   settings: {
     RENDERER_HOST: {
       prod: 'https://renderer.test',

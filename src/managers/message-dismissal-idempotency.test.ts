@@ -8,6 +8,9 @@ vi.mock('../utilities/local-storage', async (importOriginal) => {
 });
 vi.mock('../utilities/debug-mode', () => ({ setupDebugOverlay: vi.fn() }));
 vi.mock('../services/settings', () => ({
+  engineApiEndpoint: () => 'https://api.test',
+  rendererBaseUrl: () => 'https://view.test',
+  rendererOrigin: () => 'https://renderer.test',
   settings: {
     RENDERER_HOST: {
       prod: 'https://renderer.test',

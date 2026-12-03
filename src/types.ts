@@ -2,6 +2,26 @@ export type GistEnv = 'prod' | 'dev' | 'local';
 
 export type ColorScheme = 'default' | 'auto' | 'system';
 
+/**
+ * Base URLs that replace the env's Gist hosts, for a site that reverse-proxies
+ * Gist through its own domain (INAPP-15397). Each one left out keeps the env's
+ * default. No trailing slash.
+ */
+export interface GistEndpoints {
+  /** Queue Consumer API: the user queue, view logs, inbox, branding, templates and previews. */
+  queue?: string;
+  /** Realtime API, which serves the SSE stream. */
+  realtime?: string;
+  /**
+   * Where the renderer lives: each message's iframe loads `<renderer>/index.html`.
+   * The proxy must answer that page itself, or redirect to a URL on the same
+   * origin, because the SDK only trusts events posted from the renderer's origin.
+   */
+  renderer?: string;
+  /** Engine API, which only legacy (non-HTML) messages call, from the renderer. */
+  engine?: string;
+}
+
 export interface GistConfig {
   siteId: string;
   /**
@@ -19,6 +39,7 @@ export interface GistConfig {
   useAnonymousSession?: boolean;
   isPreviewSession?: boolean;
   colorScheme?: ColorScheme;
+  endpoints?: GistEndpoints;
 }
 
 export interface GistMessage {
