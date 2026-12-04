@@ -16,6 +16,34 @@ import {
 
 const PROXY = 'https://cio.example.com';
 
+// Gives the page a <base> element, as some apps set, for the length of one test.
+function withBase(href: string, run: () => void): void {
+  const base = document.createElement('base');
+  base.href = href;
+  document.head.appendChild(base);
+  try {
+    run();
+  } finally {
+    base.remove();
+  }
+}
+
+// Puts the page at another address, such as a desktop app's file:// page, for
+// the length of one test.
+function onPage(href: string, run: () => void): void {
+  const page = window.location;
+  Object.defineProperty(window, 'location', {
+    value: { href, origin: new URL(href).origin },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    run();
+  } finally {
+    Object.defineProperty(window, 'location', { value: page, configurable: true, writable: true });
+  }
+}
+
 describe('endpoints', () => {
   beforeEach(() => {
     gist.config = { siteId: 'site-id', env: 'prod' };
@@ -89,7 +117,23 @@ describe('endpoints', () => {
 
   it('resolves a relative renderer endpoint against the page, so a same-origin proxy path works', () => {
     gist.config = { siteId: 'site-id', endpoints: { renderer: '/gist/renderer/3.0' } };
+    expect(rendererBaseUrl()).toBe(`${window.location.origin}/gist/renderer/3.0`);
     expect(rendererOrigin()).toBe(window.location.origin);
+  });
+
+  it("keeps a relative renderer's frame and trusted origin on the page when a <base> names another host", () => {
+    withBase('https://static.example.com/app/', () => {
+      gist.config = { siteId: 'site-id', endpoints: { renderer: '/cio/renderer/3.0' } };
+      expect(rendererBaseUrl()).toBe(`${window.location.origin}/cio/renderer/3.0`);
+      expect(rendererOrigin()).toBe(window.location.origin);
+    });
+  });
+
+  it("keeps the env's renderer origin for a relative renderer on a file:// page, whose origin is opaque", () => {
+    onPage('file:///app/index.html', () => {
+      gist.config = { siteId: 'site-id', endpoints: { renderer: '/cio/renderer/3.0' } };
+      expect(rendererOrigin()).toBe('https://code.gist.build');
+    });
   });
 
   it("keeps the env's renderer origin for a renderer endpoint it can't parse", () => {
@@ -97,11 +141,13 @@ describe('endpoints', () => {
       siteId: 'site-id',
       endpoints: { renderer: 'https://cio example.com/renderer' },
     };
+    expect(rendererBaseUrl()).toBe('https://cio example.com/renderer');
     expect(rendererOrigin()).toBe('https://code.gist.build');
   });
 
   it("never trusts the opaque origin of a renderer endpoint that isn't http(s)", () => {
     gist.config = { siteId: 'site-id', endpoints: { renderer: 'file:///opt/app/renderer/3.0' } };
+    expect(rendererBaseUrl()).toBe('file:///opt/app/renderer/3.0');
     expect(rendererOrigin()).toBe('https://code.gist.build');
   });
 });
@@ -129,7 +175,7 @@ describe('endpoint warnings', () => {
         endpoints: { renderer: `${window.location.origin}/cio/renderer/3.0` },
       };
 
-      fresh.warnIfRendererOnPageOrigin();
+      fresh.warnOfRendererEndpointProblems();
 
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
@@ -140,7 +186,7 @@ describe('endpoint warnings', () => {
     it("warns for a relative renderer endpoint, which is on the page's origin too", () => {
       gist.config = { siteId: 'site-id', endpoints: { renderer: '/cio/renderer/3.0' } };
 
-      fresh.warnIfRendererOnPageOrigin();
+      fresh.warnOfRendererEndpointProblems();
 
       expect(warn).toHaveBeenCalledTimes(1);
     });
@@ -148,15 +194,67 @@ describe('endpoint warnings', () => {
     it('stays quiet for a renderer on a host of its own', () => {
       gist.config = { siteId: 'site-id', endpoints: { renderer: `${PROXY}/renderer/3.0` } };
 
-      fresh.warnIfRendererOnPageOrigin();
+      fresh.warnOfRendererEndpointProblems();
 
       expect(warn).not.toHaveBeenCalled();
     });
 
+    it('warns for a relative renderer when a <base> names another host, since the frame stays on the page', () => {
+      withBase('https://static.example.com/app/', () => {
+        gist.config = { siteId: 'site-id', endpoints: { renderer: '/cio/renderer/3.0' } };
+
+        fresh.warnOfRendererEndpointProblems();
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining(`this page's own origin (${window.location.origin})`)
+        );
+      });
+    });
+
     it('stays quiet when the setup gives no renderer endpoint', () => {
-      fresh.warnIfRendererOnPageOrigin();
+      fresh.warnOfRendererEndpointProblems();
       gist.config = { siteId: 'site-id', endpoints: { queue: `${PROXY}/consumer` } };
-      fresh.warnIfRendererOnPageOrigin();
+      fresh.warnOfRendererEndpointProblems();
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a renderer endpoint with no http(s) origin', () => {
+    it.each([
+      ['a file: URL', 'file:///opt/app/renderer/3.0'],
+      ['a URL it cannot parse', 'https://cio example.com/renderer'],
+    ])('warns at setup for %s, since no message can show', (_, renderer) => {
+      gist.config = { siteId: 'site-id', endpoints: { renderer } };
+
+      fresh.warnOfRendererEndpointProblems();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `endpoints.renderer "${renderer}" doesn't resolve to an http(s) URL on this page`
+        )
+      );
+    });
+
+    it('warns for a relative renderer on a file:// page, as in a desktop app', () => {
+      onPage('file:///app/index.html', () => {
+        gist.config = { siteId: 'site-id', endpoints: { renderer: '/cio/renderer/3.0' } };
+
+        fresh.warnOfRendererEndpointProblems();
+
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          expect.stringContaining("doesn't resolve to an http(s) URL")
+        );
+      });
+    });
+
+    it('leaves its frames to the setup warning, which names the endpoint', () => {
+      gist.config = { siteId: 'site-id', endpoints: { renderer: 'file:///opt/app/renderer/3.0' } };
+
+      fresh.warnOfFrameOnAnotherOrigin('file://');
 
       expect(warn).not.toHaveBeenCalled();
     });

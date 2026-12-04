@@ -360,6 +360,20 @@ describe('Gist', () => {
       warn.mockRestore();
     });
 
+    it("warns once when the renderer endpoint doesn't resolve to an http(s) URL", async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const endpoints = { renderer: 'file:///opt/app/renderer/3.0' };
+
+      await Gist.setup(baseConfig({ endpoints }));
+      await Gist.setup(baseConfig({ endpoints }));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("doesn't resolve to an http(s) URL on this page")
+      );
+      warn.mockRestore();
+    });
+
     it('does not warn for a renderer on a subdomain of its own', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
