@@ -327,6 +327,73 @@ describe('Gist', () => {
     });
   });
 
+  describe('endpoints', () => {
+    const PAGE_ORIGIN = 'https://app.example.com';
+
+    beforeEach(() => {
+      Object.defineProperty(window, 'location', {
+        value: { search: '', origin: PAGE_ORIGIN, href: `${PAGE_ORIGIN}/dashboard` },
+        writable: true,
+        configurable: true,
+      });
+    });
+
+    it('keeps the endpoints the setup gives', async () => {
+      const endpoints = { queue: 'https://cio.example.com/consumer' };
+
+      await Gist.setup(baseConfig({ endpoints }));
+
+      expect(Gist.config.endpoints).toEqual(endpoints);
+    });
+
+    it("warns once when the renderer endpoint is on the page's own origin", async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const endpoints = { renderer: `${PAGE_ORIGIN}/cio/renderer` };
+
+      await Gist.setup(baseConfig({ endpoints }));
+      await Gist.setup(baseConfig({ endpoints }));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining(`this page's own origin (${PAGE_ORIGIN})`)
+      );
+      warn.mockRestore();
+    });
+
+    it("warns once when the renderer endpoint doesn't resolve to an http(s) URL", async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const endpoints = { renderer: 'file:///opt/app/renderer' };
+
+      await Gist.setup(baseConfig({ endpoints }));
+      await Gist.setup(baseConfig({ endpoints }));
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("doesn't resolve to an http(s) URL on this page")
+      );
+      warn.mockRestore();
+    });
+
+    it('does not warn for a renderer on a subdomain of its own', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await Gist.setup(baseConfig({ endpoints: { renderer: 'https://cio.example.com/renderer' } }));
+
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+
+    it('does not warn in the default setup', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      await Gist.setup(baseConfig());
+
+      expect(Gist.config.endpoints).toBeUndefined();
+      expect(warn).not.toHaveBeenCalled();
+      warn.mockRestore();
+    });
+  });
+
   describe('setCurrentRoute', () => {
     it('updates currentRoute and triggers queue check', async () => {
       await Gist.setup(baseConfig());

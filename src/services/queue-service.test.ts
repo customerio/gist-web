@@ -10,6 +10,7 @@ import {
   setKeyToLocalStore,
   shouldPersistSession,
 } from '../utilities/local-storage';
+import { realtimeApiEndpoint } from './settings';
 import { getEncodedUserToken, getUserToken, getUserJwt } from '../managers/user-manager';
 import { processInboxConfig } from '../managers/inbox-config-manager';
 import Gist from '../gist';
@@ -66,6 +67,7 @@ vi.mock('../managers/inbox-config-manager', () => ({
 }));
 
 vi.mock('./settings', () => ({
+  realtimeApiEndpoint: vi.fn(() => 'https://realtime.cloud.gist.build'),
   settings: {
     GIST_QUEUE_REALTIME_API_ENDPOINT: {
       prod: 'https://realtime.cloud.gist.build',
@@ -170,6 +172,17 @@ describe('queue-service', () => {
     expect(result).toContain('siteId=test-site-id');
     expect(result).toContain('sessionId=session-456');
     expect(result).toContain('platform=web');
+  });
+
+  it('getQueueSSEEndpoint() opens the stream on the realtime endpoint the setup gives, such as a reverse proxy', () => {
+    vi.mocked(getEncodedUserToken).mockReturnValue('encoded-token-123');
+    vi.mocked(realtimeApiEndpoint).mockReturnValueOnce('https://cio.example.com/realtime');
+
+    const result = getQueueSSEEndpoint();
+
+    expect(result).toMatch(
+      /^https:\/\/cio\.example\.com\/realtime\/api\/v3\/sse\?userToken=encoded-token-123&siteId=test-site-id&/
+    );
   });
 
   it('getUserQueue() calls processInboxConfig with the response', async () => {

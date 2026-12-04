@@ -36,6 +36,7 @@ export default exported;
 export type {
   ColorScheme,
   GistConfig,
+  GistEndpoints,
   GistEnv,
   GistMessage,
   DisplaySettings,

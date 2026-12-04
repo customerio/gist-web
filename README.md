@@ -86,6 +86,48 @@ consequence. On a page that has both embeds and in-app messaging, still call
 `setup()` first — otherwise the auto-init wins and delivery never starts (the SDK
 warns when that happens).
 
+## 🔀 Reverse proxy
+
+A site whose visitors can't reach Gist's hosts, such as an app inside locked-down
+networks, can send its in-app requests through a reverse proxy on its own
+domain. Give `setup()` the proxy's URLs:
+
+```js
+Gist.setup({
+  siteId: 'YOUR_SITE_ID',
+  endpoints: {
+    queue: 'https://cio.example.com/consumer',
+    realtime: 'https://cio.example.com/realtime',
+    renderer: 'https://cio.example.com/renderer',
+  },
+});
+```
+
+| Endpoint   | What it serves                                   | The proxy forwards to               |
+| ---------- | ------------------------------------------------ | ----------------------------------- |
+| `queue`    | the message queue, view logs, inbox and branding | `https://consumer.cloud.gist.build` |
+| `realtime` | the realtime stream (server-sent events)         | `https://realtime.cloud.gist.build` |
+| `renderer` | the frame each message renders in                | `https://renderer.gist.build`       |
+
+Give each endpoint the proxy's route alone. The SDK adds the paths it calls,
+the renderer's version included, so an SDK upgrade needs no change on the proxy
+or in the setup. Each endpoint left out keeps Gist's own host. Messages built in
+the legacy in-app editor fetch their content from
+`engine-consumer-api.cloud.gist.build`, outside the proxy.
+
+The SDK only acts on events from the renderer's origin, so the message frame has
+to stay on the proxy. `renderer.gist.build` answers with a redirect to
+`code.gist.build`: the proxy rewrites that redirect onto itself and serves
+`code.gist.build`'s files too. A proxy that passes the redirect to the browser
+shows no messages, and the SDK warns in the console.
+
+Give the proxy a subdomain of its own. Message frames have no sandbox, so a
+renderer on the page's own origin lets message content reach the page's cookies,
+storage and DOM. That still works, with a console warning.
+
+On a page with embeds, call `setup()` before mounting them: the embed-only
+auto-init has no endpoints.
+
 ## 🧪 Development
 
 ### Local Testing

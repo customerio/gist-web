@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UserNetworkInstance } from './network';
 import { getEncodedUserToken } from '../managers/user-manager';
+import { queueApiEndpoint } from './settings';
 
 const mockFetch = vi.fn();
 
@@ -14,6 +15,7 @@ vi.mock('../gist', () => ({
 }));
 
 vi.mock('./settings', () => ({
+  queueApiEndpoint: vi.fn(() => 'https://consumer.cloud.gist.build'),
   settings: {
     GIST_QUEUE_API_ENDPOINT: {
       prod: 'https://consumer.cloud.gist.build',
@@ -58,6 +60,20 @@ describe('network', () => {
           'X-CIO-Client-Platform': 'web',
         }),
       })
+    );
+  });
+
+  it('sends requests to the queue endpoint the setup gives, such as a reverse proxy', async () => {
+    vi.mocked(queueApiEndpoint).mockReturnValueOnce('https://cio.example.com/consumer');
+    mockFetch.mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
+    );
+
+    await UserNetworkInstance().post('/api/v4/users?sessionId=s');
+
+    expect(mockFetch).toHaveBeenCalledWith(
+      'https://cio.example.com/consumer/api/v4/users?sessionId=s',
+      expect.objectContaining({ method: 'POST' })
     );
   });
 

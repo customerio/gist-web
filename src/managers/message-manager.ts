@@ -2,7 +2,12 @@ import Gist from '../gist';
 import { log } from '../utilities/log';
 import { logMessageView, logUserMessageView } from '../services/log-service';
 import { v4 as uuidv4 } from 'uuid';
-import { settings } from '../services/settings';
+import {
+  rendererBaseUrl,
+  rendererOrigin,
+  settings,
+  warnOfFrameOnAnotherOrigin,
+} from '../services/settings';
 import {
   loadOverlayComponent,
   showOverlayComponent,
@@ -343,8 +348,7 @@ function loadMessageComponent(
   elementId: string | null = null,
   stepName: string | null = null
 ): GistMessage {
-  const env = Gist.config.env as keyof typeof settings.ENGINE_API_ENDPOINT &
-    keyof typeof settings.GIST_VIEW_ENDPOINT;
+  const env = Gist.config.env as keyof typeof settings.ENGINE_API_ENDPOINT;
   const options = {
     endpoint: settings.ENGINE_API_ENDPOINT[env],
     siteId: Gist.config.siteId,
@@ -357,7 +361,7 @@ function loadMessageComponent(
     customAttributes: Object.fromEntries(getAllCustomAttributes()),
   };
 
-  let url = `${settings.GIST_VIEW_ENDPOINT[env]}/index.html`;
+  let url = `${rendererBaseUrl()}/index.html`;
   if (typeof window !== 'undefined' && window.crossOriginIsolated) {
     // The coi flag makes the CDN serve the renderer with the CORP/COEP headers
     // required for embedding inside cross-origin-isolated (COOP+COEP) pages.
@@ -478,9 +482,12 @@ function scheduleSnoozeWakeup(showInMinutes: number): void {
 }
 
 async function handleGistEvents(e: MessageEvent): Promise<void> {
-  const env = Gist.config.env as keyof typeof settings.RENDERER_HOST;
   const data = e.data as GistEventData;
-  if (data.gist && e.origin === settings.RENDERER_HOST[env]) {
+  if (data.gist && e.origin !== rendererOrigin()) {
+    warnOfFrameOnAnotherOrigin(e.origin);
+    return;
+  }
+  if (data.gist) {
     const currentInstanceId = data.gist.instanceId;
     const currentMessage = fetchMessageByInstanceId(currentInstanceId);
     if (!currentMessage) {

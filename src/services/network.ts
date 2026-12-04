@@ -1,5 +1,5 @@
 import Gist from '../gist';
-import { settings } from './settings';
+import { queueApiEndpoint } from './settings';
 import { getEncodedUserToken, getUserJwt } from '../managers/user-manager';
 
 export interface NetworkResponse {
@@ -42,7 +42,7 @@ export type UserNetworkRequest = ((
 };
 
 export function UserNetworkInstance(): UserNetworkRequest {
-  const baseURL = settings.GIST_QUEUE_API_ENDPOINT[Gist.config.env ?? 'prod'];
+  const baseURL = queueApiEndpoint();
   const defaultHeaders: Record<string, string> = {
     'X-CIO-Site-Id': Gist.config.siteId,
     'X-CIO-Client-Platform': 'web',

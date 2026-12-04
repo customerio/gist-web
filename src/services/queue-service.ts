@@ -20,7 +20,7 @@ import {
 } from '../managers/user-jwt-manager';
 import { getUserLocale } from '../managers/locale-manager';
 import { processInboxConfig } from '../managers/inbox-config-manager';
-import { settings } from './settings';
+import { settings, realtimeApiEndpoint } from './settings';
 import { v4 as uuidv4 } from 'uuid';
 import { getNetworkErrorResponse } from './network';
 import type { NetworkResponse } from './network';
@@ -132,7 +132,7 @@ export function getQueueSSEEndpoint(): string | null {
     return null;
   }
   return (
-    settings.GIST_QUEUE_REALTIME_API_ENDPOINT[Gist.config.env ?? 'prod'] +
+    realtimeApiEndpoint() +
     `/api/v3/sse?userToken=${encodedUserToken}&siteId=${Gist.config.siteId}&sessionId=${getSessionId()}&platform=web`
   );
 }
