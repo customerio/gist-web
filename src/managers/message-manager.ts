@@ -2,7 +2,12 @@ import Gist from '../gist';
 import { log } from '../utilities/log';
 import { logMessageView, logUserMessageView } from '../services/log-service';
 import { v4 as uuidv4 } from 'uuid';
-import { engineApiEndpoint, rendererBaseUrl, rendererOrigin } from '../services/settings';
+import {
+  engineApiEndpoint,
+  rendererBaseUrl,
+  rendererOrigin,
+  warnOfFrameOnAnotherOrigin,
+} from '../services/settings';
 import {
   loadOverlayComponent,
   showOverlayComponent,
@@ -477,7 +482,11 @@ function scheduleSnoozeWakeup(showInMinutes: number): void {
 
 async function handleGistEvents(e: MessageEvent): Promise<void> {
   const data = e.data as GistEventData;
-  if (data.gist && e.origin === rendererOrigin()) {
+  if (data.gist && e.origin !== rendererOrigin()) {
+    warnOfFrameOnAnotherOrigin(e.origin);
+    return;
+  }
+  if (data.gist) {
     const currentInstanceId = data.gist.instanceId;
     const currentMessage = fetchMessageByInstanceId(currentInstanceId);
     if (!currentMessage) {

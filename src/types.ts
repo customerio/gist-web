@@ -3,9 +3,9 @@ export type GistEnv = 'prod' | 'dev' | 'local';
 export type ColorScheme = 'default' | 'auto' | 'system';
 
 /**
- * Base URLs that replace the env's Gist hosts, for a site that reverse-proxies
- * Gist through its own domain (INAPP-15397). Each one left out keeps the env's
- * default. No trailing slash.
+ * Base URLs that replace the env's Gist hosts, for a site that sends in-app
+ * traffic through a reverse proxy on its own domain. Each one left out keeps the
+ * env's host. A trailing slash is dropped.
  */
 export interface GistEndpoints {
   /** Queue Consumer API: the user queue, view logs, inbox, branding, templates and previews. */
@@ -13,12 +13,17 @@ export interface GistEndpoints {
   /** Realtime API, which serves the SSE stream. */
   realtime?: string;
   /**
-   * Where the renderer lives: each message's iframe loads `<renderer>/index.html`.
-   * The proxy must answer that page itself, or redirect to a URL on the same
-   * origin, because the SDK only trusts events posted from the renderer's origin.
+   * Where each message's frame loads `<renderer>/index.html` from. The SDK acts
+   * only on events from this URL's origin, so the proxy has to keep the frame on
+   * its own host: answer the page itself, or rewrite the renderer's redirect onto
+   * the proxy. Give the proxy a subdomain of its own, because message frames have
+   * no sandbox.
    */
   renderer?: string;
-  /** Engine API, which only legacy (non-HTML) messages call, from the renderer. */
+  /**
+   * Engine API, which only legacy (non-HTML) messages call, from the renderer. A
+   * proxy forwards it to engine-consumer-api.cloud.gist.build.
+   */
   engine?: string;
 }
 

@@ -45,6 +45,7 @@ import {
   clearEmbedState,
 } from './managers/embed-manager';
 import { setupDebugOverlay } from './utilities/debug-mode';
+import { warnIfRendererOnPageOrigin } from './services/settings';
 import {
   getInboxMessagesFromLocalStore,
   updateInboxMessageOpenState,
@@ -129,6 +130,7 @@ export default class Gist {
     if (this.config.colorScheme === 'auto') {
       startColorSchemeObserver();
     }
+    warnIfRendererOnPageOrigin();
 
     log(
       `Setup complete on ${this.config.env} environment${this.config.embedOnly ? ' in embed-only mode' : ''}.`

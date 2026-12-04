@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showMessage, embedMessage, hideMessage, resetMessage } from './message-manager';
+import {
+  engineApiEndpoint,
+  rendererBaseUrl,
+  rendererOrigin,
+  warnOfFrameOnAnotherOrigin,
+} from '../services/settings';
 import type { GistMessage } from '../types';
 
 const mockGist = vi.hoisted(() => ({
@@ -27,9 +33,10 @@ vi.mock('../services/log-service', () => ({
 }));
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'mock-uuid') }));
 vi.mock('../services/settings', () => ({
-  engineApiEndpoint: () => 'https://api.test',
-  rendererBaseUrl: () => 'https://view.test',
-  rendererOrigin: () => 'https://renderer.test',
+  engineApiEndpoint: vi.fn(() => 'https://api.test'),
+  rendererBaseUrl: vi.fn(() => 'https://view.test'),
+  rendererOrigin: vi.fn(() => 'https://renderer.test'),
+  warnOfFrameOnAnotherOrigin: vi.fn(),
   settings: {
     RENDERER_HOST: {
       prod: 'https://renderer.test',
@@ -208,6 +215,96 @@ describe('message-manager', () => {
       expect.anything(),
       null
     );
+  });
+
+  describe('with custom endpoints, as behind a reverse proxy', () => {
+    const PROXY = 'https://cio.example.com';
+
+    afterEach(async () => {
+      const { fetchMessageByInstanceId } = await import('../utilities/message-utils');
+      vi.mocked(fetchMessageByInstanceId).mockReset();
+      vi.mocked(rendererBaseUrl).mockReset();
+      vi.mocked(engineApiEndpoint).mockReset();
+      vi.mocked(rendererOrigin).mockReset();
+    });
+
+    // Shows a message, then has its frame report that it loaded, from `origin`.
+    async function showMessageLoadedFrom(origin: string): Promise<GistMessage> {
+      const { fetchMessageByInstanceId } = await import('../utilities/message-utils');
+      const message: GistMessage = { messageId: 'msg-1' };
+      await showMessage(message);
+      vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: {
+            gist: {
+              method: 'routeLoaded',
+              instanceId: message.instanceId,
+              parameters: { route: 'msg-1' },
+            },
+          },
+          origin,
+        })
+      );
+      await vi.dynamicImportSettled();
+      return message;
+    }
+
+    it('loads the message frame from the renderer endpoint and hands the renderer the engine endpoint', async () => {
+      vi.mocked(rendererBaseUrl).mockReturnValue(`${PROXY}/renderer/3.0`);
+      vi.mocked(engineApiEndpoint).mockReturnValue(`${PROXY}/engine`);
+      const { loadOverlayComponent } = await import('./message-component-manager');
+      const message: GistMessage = { messageId: 'msg-1' };
+
+      await showMessage(message);
+
+      expect(vi.mocked(loadOverlayComponent)).toHaveBeenCalledWith(
+        `${PROXY}/renderer/3.0/index.html`,
+        message,
+        expect.objectContaining({ endpoint: `${PROXY}/engine` }),
+        null
+      );
+    });
+
+    it("acts on a frame's events from the custom renderer's origin", async () => {
+      vi.mocked(rendererOrigin).mockReturnValue(PROXY);
+      const { showOverlayComponent } = await import('./message-component-manager');
+
+      const message = await showMessageLoadedFrom(PROXY);
+
+      expect(showOverlayComponent).toHaveBeenCalledWith(message);
+      expect(mockGist.messageShown).toHaveBeenCalledWith(message);
+      expect(warnOfFrameOnAnotherOrigin).not.toHaveBeenCalled();
+    });
+
+    it('drops the events of a frame on any other origin, and warns of it', async () => {
+      vi.mocked(rendererOrigin).mockReturnValue(PROXY);
+      const { showOverlayComponent } = await import('./message-component-manager');
+
+      // The env's renderer host, where the frame lands when a proxy passes the
+      // renderer's redirect through to the browser.
+      await showMessageLoadedFrom('https://renderer.test');
+
+      expect(showOverlayComponent).not.toHaveBeenCalled();
+      expect(mockGist.messageShown).not.toHaveBeenCalled();
+      expect(warnOfFrameOnAnotherOrigin).toHaveBeenCalledWith('https://renderer.test');
+    });
+
+    it('leaves alone messages without gist data, which other frames and extensions post', async () => {
+      vi.mocked(rendererOrigin).mockReturnValue(PROXY);
+      await showMessage({ messageId: 'msg-1' });
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'extension-ping' },
+          origin: 'https://extension.example.com',
+        })
+      );
+      await vi.dynamicImportSettled();
+
+      expect(warnOfFrameOnAnotherOrigin).not.toHaveBeenCalled();
+    });
   });
 
   it('embedMessage assigns instanceId, sets overlay: false, stores elementId', () => {

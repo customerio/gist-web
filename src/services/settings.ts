@@ -115,7 +115,7 @@ export const settings: Settings = {
 };
 
 // The hosts the SDK calls: the setup's `endpoints` where it gives one (a site
-// that reverse-proxies Gist, INAPP-15397), else the env's default.
+// that sends in-app traffic through a reverse proxy), else the env's default.
 function currentEnv(): GistEnv {
   return Gist.config?.env ?? 'prod';
 }
@@ -154,10 +154,47 @@ export function rendererOrigin(): string {
   const custom = Gist.config?.endpoints?.renderer;
   if (custom) {
     try {
-      return new URL(custom, window.location.href).origin;
+      const url = new URL(custom, window.location.href);
+      // Only an http(s) URL has an origin of its own. Any other, such as a
+      // relative renderer on a file:// page, has the opaque origin "null",
+      // which every sandboxed frame shares.
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        return url.origin;
+      }
     } catch {
-      log(`Invalid renderer endpoint "${custom}", using the default renderer origin`);
+      // Unparseable, so the default below.
     }
+    log(`Invalid renderer endpoint "${custom}", using the default renderer origin`);
   }
   return settings.RENDERER_HOST[currentEnv()];
+}
+
+// Message frames have no sandbox, so a renderer on the page's own origin gives
+// message content the page's cookies, storage and DOM. It still works, so setup
+// only warns.
+export function warnIfRendererOnPageOrigin(): void {
+  if (Gist.config?.endpoints?.renderer && rendererOrigin() === window.location.origin) {
+    console.warn(
+      `Gist: endpoints.renderer is on this page's own origin (${window.location.origin}). ` +
+        "Message frames have no sandbox, so message content can reach this page's cookies, storage and DOM. " +
+        'Give the proxy a subdomain of its own.'
+    );
+  }
+}
+
+let warnedOfFrameOnAnotherOrigin = false;
+
+// A custom renderer's frame that reports from another origin usually got there
+// through the renderer's redirect, which the proxy passed through to the
+// browser. gist-web ignores that frame, so its message never shows and nothing
+// errors. Say so, once per page load.
+export function warnOfFrameOnAnotherOrigin(origin: string): void {
+  if (warnedOfFrameOnAnotherOrigin || !Gist.config?.endpoints?.renderer) {
+    return;
+  }
+  warnedOfFrameOnAnotherOrigin = true;
+  console.warn(
+    `Gist: ignored a message frame on ${origin} because endpoints.renderer is on ${rendererOrigin()}, so its message won't show. ` +
+      "A proxy that serves the renderer has to keep the frame on its own host by rewriting the renderer's redirect onto the proxy."
+  );
 }
