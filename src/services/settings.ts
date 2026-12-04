@@ -157,14 +157,23 @@ function customRendererUrl(): URL | undefined {
   return undefined;
 }
 
+// The renderer version this SDK was built for, such as /3.0: the path of the
+// env's default renderer URL. Each renderer version takes its own protocol, so
+// the SDK adds it to a custom renderer too, and a proxy forwards one route
+// whatever version the SDK asks for.
+function rendererVersionPath(): string {
+  return trimTrailingSlash(new URL(settings.GIST_VIEW_ENDPOINT[currentEnv()]).pathname);
+}
+
 // The URL each message's iframe loads, without the page name. A custom renderer
-// that isn't an http(s) URL is used as given, and setup warns of it.
+// is the proxy's route to the renderer, and the SDK adds the version. One that
+// isn't an http(s) URL stays unresolved, and setup warns of it.
 export function rendererBaseUrl(): string {
   const custom = Gist.config?.endpoints?.renderer;
   if (!custom) {
     return settings.GIST_VIEW_ENDPOINT[currentEnv()];
   }
-  return trimTrailingSlash(customRendererUrl()?.href ?? custom);
+  return trimTrailingSlash(customRendererUrl()?.href ?? custom) + rendererVersionPath();
 }
 
 // The origin renderer events must come from. The default renderer URL
@@ -185,17 +194,28 @@ export function warnOfRendererEndpointProblems(): void {
   if (!custom) {
     return;
   }
-  const origin = customRendererUrl()?.origin;
-  if (!origin) {
+  const url = customRendererUrl();
+  if (!url) {
     console.warn(
       `Gist: endpoints.renderer "${custom}" doesn't resolve to an http(s) URL on this page, so the SDK can't trust its message frames, and modal, inline and tooltip messages won't show. ` +
         "Set it to the proxy's https URL."
     );
-  } else if (origin === window.location.origin) {
+    return;
+  }
+  if (url.origin === window.location.origin) {
     console.warn(
       `Gist: endpoints.renderer is on this page's own origin (${window.location.origin}). ` +
         "Message frames have no sandbox, so message content can reach this page's cookies, storage and DOM. " +
         'Give the proxy a subdomain of its own.'
+    );
+  }
+  // A renderer copied from a frame's address carries the version, which the SDK
+  // adds again.
+  const version = rendererVersionPath();
+  if (version && trimTrailingSlash(url.pathname).endsWith(version)) {
+    console.warn(
+      `Gist: endpoints.renderer ends with ${version}, the renderer version this SDK adds itself, so message frames load ${version}${version}/index.html and no message shows. ` +
+        'Give the proxy\'s renderer route without the version, such as "https://cio.example.com/renderer".'
     );
   }
 }

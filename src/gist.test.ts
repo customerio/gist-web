@@ -348,7 +348,7 @@ describe('Gist', () => {
 
     it("warns once when the renderer endpoint is on the page's own origin", async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const endpoints = { renderer: `${PAGE_ORIGIN}/cio/renderer/3.0` };
+      const endpoints = { renderer: `${PAGE_ORIGIN}/cio/renderer` };
 
       await Gist.setup(baseConfig({ endpoints }));
       await Gist.setup(baseConfig({ endpoints }));
@@ -362,7 +362,7 @@ describe('Gist', () => {
 
     it("warns once when the renderer endpoint doesn't resolve to an http(s) URL", async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const endpoints = { renderer: 'file:///opt/app/renderer/3.0' };
+      const endpoints = { renderer: 'file:///opt/app/renderer' };
 
       await Gist.setup(baseConfig({ endpoints }));
       await Gist.setup(baseConfig({ endpoints }));
@@ -377,9 +377,7 @@ describe('Gist', () => {
     it('does not warn for a renderer on a subdomain of its own', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await Gist.setup(
-        baseConfig({ endpoints: { renderer: 'https://cio.example.com/renderer/3.0' } })
-      );
+      await Gist.setup(baseConfig({ endpoints: { renderer: 'https://cio.example.com/renderer' } }));
 
       expect(warn).not.toHaveBeenCalled();
       warn.mockRestore();

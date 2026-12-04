@@ -98,7 +98,7 @@ Gist.setup({
   endpoints: {
     queue: 'https://cio.example.com/consumer',
     realtime: 'https://cio.example.com/realtime',
-    renderer: 'https://cio.example.com/renderer/3.0',
+    renderer: 'https://cio.example.com/renderer',
   },
 });
 ```
@@ -109,9 +109,11 @@ Gist.setup({
 | `realtime` | the realtime stream (server-sent events)         | `https://realtime.cloud.gist.build` |
 | `renderer` | the frame each message renders in                | `https://renderer.gist.build`       |
 
-Each endpoint left out keeps Gist's own host. Messages built in the legacy in-app
-editor fetch their content from `engine-consumer-api.cloud.gist.build`, outside
-the proxy.
+Give each endpoint the proxy's route alone. The SDK adds the paths it calls,
+the renderer's version included, so an SDK upgrade needs no change on the proxy
+or in the setup. Each endpoint left out keeps Gist's own host. Messages built in
+the legacy in-app editor fetch their content from
+`engine-consumer-api.cloud.gist.build`, outside the proxy.
 
 The SDK only acts on events from the renderer's origin, so the message frame has
 to stay on the proxy. `renderer.gist.build` answers with a redirect to

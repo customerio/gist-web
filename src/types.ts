@@ -13,8 +13,10 @@ export interface GistEndpoints {
   /** Realtime API, which serves the SSE stream. */
   realtime?: string;
   /**
-   * Where each message's frame loads `<renderer>/index.html` from: an http(s) URL,
-   * or a path on the page's own origin. The SDK acts only on
+   * The proxy's route to the renderer, such as `https://cio.example.com/renderer`:
+   * an http(s) URL, or a path on the page's own origin. Each message's frame
+   * loads `<renderer>/<version>/index.html`, and the SDK adds the renderer
+   * version it was built for, so leave the version out. The SDK acts only on
    * events from this URL's origin, so the proxy has to keep the frame on its own
    * host: answer the page itself, or rewrite the renderer's redirect onto the
    * proxy. Give the proxy a subdomain of its own, because message frames have no
