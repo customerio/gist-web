@@ -21,11 +21,6 @@ export interface GistEndpoints {
    * sandbox.
    */
   renderer?: string;
-  /**
-   * Engine API, which only legacy (non-HTML) messages call, from the renderer. A
-   * proxy forwards it to engine-consumer-api.cloud.gist.build.
-   */
-  engine?: string;
 }
 
 export interface GistConfig {

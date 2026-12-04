@@ -1,11 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showMessage, embedMessage, hideMessage, resetMessage } from './message-manager';
-import {
-  engineApiEndpoint,
-  rendererBaseUrl,
-  rendererOrigin,
-  warnOfFrameOnAnotherOrigin,
-} from '../services/settings';
+import { rendererBaseUrl, rendererOrigin, warnOfFrameOnAnotherOrigin } from '../services/settings';
 import type { GistMessage } from '../types';
 
 const mockGist = vi.hoisted(() => ({
@@ -33,7 +28,6 @@ vi.mock('../services/log-service', () => ({
 }));
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'mock-uuid') }));
 vi.mock('../services/settings', () => ({
-  engineApiEndpoint: vi.fn(() => 'https://api.test'),
   rendererBaseUrl: vi.fn(() => 'https://view.test'),
   rendererOrigin: vi.fn(() => 'https://renderer.test'),
   warnOfFrameOnAnotherOrigin: vi.fn(),
@@ -224,7 +218,6 @@ describe('message-manager', () => {
       const { fetchMessageByInstanceId } = await import('../utilities/message-utils');
       vi.mocked(fetchMessageByInstanceId).mockReset();
       vi.mocked(rendererBaseUrl).mockReset();
-      vi.mocked(engineApiEndpoint).mockReset();
       vi.mocked(rendererOrigin).mockReset();
     });
 
@@ -251,9 +244,11 @@ describe('message-manager', () => {
       return message;
     }
 
-    it('loads the message frame from the renderer endpoint and hands the renderer the engine endpoint', async () => {
+    // The renderer ignores its load options unless `endpoint` is a string, so a
+    // proxied setup still hands it the env's engine host, which only legacy
+    // messages call.
+    it("loads the message frame from the renderer endpoint, and hands the renderer the env's engine host", async () => {
       vi.mocked(rendererBaseUrl).mockReturnValue(`${PROXY}/renderer/3.0`);
-      vi.mocked(engineApiEndpoint).mockReturnValue(`${PROXY}/engine`);
       const { loadOverlayComponent } = await import('./message-component-manager');
       const message: GistMessage = { messageId: 'msg-1' };
 
@@ -262,7 +257,7 @@ describe('message-manager', () => {
       expect(vi.mocked(loadOverlayComponent)).toHaveBeenCalledWith(
         `${PROXY}/renderer/3.0/index.html`,
         message,
-        expect.objectContaining({ endpoint: `${PROXY}/engine` }),
+        expect.objectContaining({ endpoint: 'https://api.test' }),
         null
       );
     });

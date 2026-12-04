@@ -3,9 +3,9 @@ import { log } from '../utilities/log';
 import { logMessageView, logUserMessageView } from '../services/log-service';
 import { v4 as uuidv4 } from 'uuid';
 import {
-  engineApiEndpoint,
   rendererBaseUrl,
   rendererOrigin,
+  settings,
   warnOfFrameOnAnotherOrigin,
 } from '../services/settings';
 import {
@@ -348,8 +348,9 @@ function loadMessageComponent(
   elementId: string | null = null,
   stepName: string | null = null
 ): GistMessage {
+  const env = Gist.config.env as keyof typeof settings.ENGINE_API_ENDPOINT;
   const options = {
-    endpoint: engineApiEndpoint(),
+    endpoint: settings.ENGINE_API_ENDPOINT[env],
     siteId: Gist.config.siteId,
     dataCenter: Gist.config.dataCenter,
     messageId: message.messageId,

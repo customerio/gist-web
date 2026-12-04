@@ -9,7 +9,6 @@ import {
   settings,
   queueApiEndpoint,
   realtimeApiEndpoint,
-  engineApiEndpoint,
   rendererBaseUrl,
   rendererOrigin,
 } from './settings';
@@ -52,7 +51,6 @@ describe('endpoints', () => {
   it("uses the env's Gist hosts when the setup gives no endpoints", () => {
     expect(queueApiEndpoint()).toBe('https://consumer.cloud.gist.build');
     expect(realtimeApiEndpoint()).toBe('https://realtime.cloud.gist.build');
-    expect(engineApiEndpoint()).toBe('https://engine.api.gist.build');
     expect(rendererBaseUrl()).toBe('https://renderer.gist.build/3.0');
     expect(rendererOrigin()).toBe('https://code.gist.build');
   });
@@ -63,7 +61,6 @@ describe('endpoints', () => {
       gist.config = { siteId: 'site-id', env };
       expect(queueApiEndpoint()).toBe(settings.GIST_QUEUE_API_ENDPOINT[env]);
       expect(realtimeApiEndpoint()).toBe(settings.GIST_QUEUE_REALTIME_API_ENDPOINT[env]);
-      expect(engineApiEndpoint()).toBe(settings.ENGINE_API_ENDPOINT[env]);
       expect(rendererBaseUrl()).toBe(settings.GIST_VIEW_ENDPOINT[env]);
       expect(rendererOrigin()).toBe(settings.RENDERER_HOST[env]);
     }
@@ -88,7 +85,6 @@ describe('endpoints', () => {
     expect(rendererBaseUrl()).toBe(`${PROXY}/renderer/3.0`);
     expect(rendererOrigin()).toBe(PROXY);
     expect(realtimeApiEndpoint()).toBe('https://realtime.cloud.gist.build');
-    expect(engineApiEndpoint()).toBe('https://engine.api.gist.build');
   });
 
   it('drops trailing slashes, since every caller appends a path that starts with one', () => {
@@ -97,13 +93,11 @@ describe('endpoints', () => {
       endpoints: {
         queue: `${PROXY}/consumer/`,
         realtime: `${PROXY}/realtime//`,
-        engine: `${PROXY}/engine/`,
         renderer: `${PROXY}/renderer/3.0/`,
       },
     };
     expect(queueApiEndpoint()).toBe(`${PROXY}/consumer`);
     expect(realtimeApiEndpoint()).toBe(`${PROXY}/realtime`);
-    expect(engineApiEndpoint()).toBe(`${PROXY}/engine`);
     expect(rendererBaseUrl()).toBe(`${PROXY}/renderer/3.0`);
   });
 

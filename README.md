@@ -89,7 +89,7 @@ warns when that happens).
 ## 🔀 Reverse proxy
 
 A site whose visitors can't reach Gist's hosts, such as an app inside locked-down
-networks, can send every in-app request through a reverse proxy on its own
+networks, can send its in-app requests through a reverse proxy on its own
 domain. Give `setup()` the proxy's URLs:
 
 ```js
@@ -99,19 +99,19 @@ Gist.setup({
     queue: 'https://cio.example.com/consumer',
     realtime: 'https://cio.example.com/realtime',
     renderer: 'https://cio.example.com/renderer/3.0',
-    engine: 'https://cio.example.com/engine',
   },
 });
 ```
 
-| Endpoint   | What it serves                                   | The proxy forwards to                          |
-| ---------- | ------------------------------------------------ | ---------------------------------------------- |
-| `queue`    | the message queue, view logs, inbox and branding | `https://consumer.cloud.gist.build`            |
-| `realtime` | the realtime stream (server-sent events)         | `https://realtime.cloud.gist.build`            |
-| `renderer` | the frame each message renders in                | `https://renderer.gist.build`                  |
-| `engine`   | legacy (non-HTML) messages, from the renderer    | `https://engine-consumer-api.cloud.gist.build` |
+| Endpoint   | What it serves                                   | The proxy forwards to               |
+| ---------- | ------------------------------------------------ | ----------------------------------- |
+| `queue`    | the message queue, view logs, inbox and branding | `https://consumer.cloud.gist.build` |
+| `realtime` | the realtime stream (server-sent events)         | `https://realtime.cloud.gist.build` |
+| `renderer` | the frame each message renders in                | `https://renderer.gist.build`       |
 
-Each endpoint left out keeps Gist's own host.
+Each endpoint left out keeps Gist's own host. Messages built in the legacy in-app
+editor fetch their content from `engine-consumer-api.cloud.gist.build`, outside
+the proxy.
 
 The SDK only acts on events from the renderer's origin, so the message frame has
 to stay on the proxy. `renderer.gist.build` answers with a redirect to

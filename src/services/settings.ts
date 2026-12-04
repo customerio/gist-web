@@ -136,11 +136,6 @@ export function realtimeApiEndpoint(): string {
     : settings.GIST_QUEUE_REALTIME_API_ENDPOINT[currentEnv()];
 }
 
-export function engineApiEndpoint(): string {
-  const custom = Gist.config?.endpoints?.engine;
-  return custom ? trimTrailingSlash(custom) : settings.ENGINE_API_ENDPOINT[currentEnv()];
-}
-
 // The setup's renderer endpoint as an http(s) URL, resolved against the page's
 // own address. The frame loads this URL and the SDK trusts its origin, so a
 // <base> element can move neither. Any other value has no origin of its own: a
