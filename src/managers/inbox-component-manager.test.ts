@@ -116,9 +116,17 @@ function makeInboxMessage(overrides: Partial<InboxMessage> = {}): InboxMessage {
 
 class MockIntersectionObserver {
   static latest: MockIntersectionObserver | null = null;
+  static latestListMiddle: MockIntersectionObserver | null = null;
   observed = new Set<Element>();
-  constructor(private callback: IntersectionObserverCallback) {
-    MockIntersectionObserver.latest = this;
+  constructor(
+    private callback: IntersectionObserverCallback,
+    options?: IntersectionObserverInit
+  ) {
+    if (options?.rootMargin) {
+      MockIntersectionObserver.latestListMiddle = this;
+    } else {
+      MockIntersectionObserver.latest = this;
+    }
   }
   observe(target: Element) {
     this.observed.add(target);
@@ -131,21 +139,22 @@ class MockIntersectionObserver {
   }
 }
 
-const LIST_HEIGHT = 400;
-
 function scrollTo(
   target: Element | undefined,
-  { observer = MockIntersectionObserver.latest!, ratio = 1, rowHeight = 100 } = {}
+  {
+    observer = MockIntersectionObserver.latest!,
+    ratio = 1,
+    isIntersecting,
+  }: { observer?: MockIntersectionObserver; ratio?: number; isIntersecting?: boolean } = {}
 ) {
   if (!target) return;
+  isIntersecting ??= ratio > 0;
   observer['callback'](
     [
       {
         target,
-        isIntersecting: ratio > 0,
+        isIntersecting,
         intersectionRatio: ratio,
-        intersectionRect: { height: ratio * rowHeight },
-        boundingClientRect: { height: rowHeight },
       } as unknown as IntersectionObserverEntry,
     ],
     observer as unknown as IntersectionObserver
@@ -183,7 +192,7 @@ describe('inbox-component-manager', () => {
     vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue([]);
     window.matchMedia = mockMatchMedia();
     MockIntersectionObserver.latest = null;
-    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(LIST_HEIGHT);
+    MockIntersectionObserver.latestListMiddle = null;
     window.IntersectionObserver =
       MockIntersectionObserver as unknown as typeof IntersectionObserver;
   });
@@ -399,20 +408,23 @@ describe('inbox-component-manager', () => {
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
     });
 
-    it('marks a row taller than the list opened once it fills half the list', async () => {
+    it('marks a row opened once it covers the middle of the list', async () => {
       vi.mocked(getBranding).mockReturnValue(makeBranding());
       const messages = [makeInboxMessage({ queueId: 'q1', opened: false })];
       vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
 
       await updateInbox(messages);
       document.getElementById('gist-inbox-button')!.click();
-      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(1));
-      const row = document.querySelector('.gist-inbox-message-row')!;
+      await vi.waitFor(() =>
+        expect(MockIntersectionObserver.latestListMiddle?.observed.size).toBe(1)
+      );
 
-      scrollTo(row, { ratio: 0.15, rowHeight: 1000 });
-      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+      scrollTo(document.querySelector('.gist-inbox-message-row')!, {
+        observer: MockIntersectionObserver.latestListMiddle!,
+        ratio: 0,
+        isIntersecting: true,
+      });
 
-      scrollTo(row, { ratio: 0.2, rowHeight: 1000 });
       expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
     });
 

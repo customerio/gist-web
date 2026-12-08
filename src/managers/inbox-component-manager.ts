@@ -35,6 +35,7 @@ let initialized = false;
 let panelOpen = false;
 let visibleCount = INBOX_BATCH_SIZE;
 let scrollObserver: IntersectionObserver | null = null;
+let listMiddleObserver: IntersectionObserver | null = null;
 let renderedStyleKey: string | null = null;
 let renderedRowKeys: string[] = [];
 let shownMessages: InboxMessage[] = [];
@@ -170,11 +171,12 @@ function markOpened(queueId: string): void {
     });
 }
 
-// Half the row, or half the list for a row too tall to ever be half on screen.
-function isHalfOnScreen(entry: IntersectionObserverEntry, container: HTMLElement): boolean {
-  const shown = entry.intersectionRect.height;
-  const needed = Math.min(entry.boundingClientRect.height, container.clientHeight) / 2;
-  return shown > 0 && shown >= needed;
+function markSeen(row: Element): void {
+  const queueId = (row as HTMLElement).dataset.queueId;
+  if (!queueId) return;
+  // A report queued before the message was marked opened can still arrive.
+  if (shownMessages.find((message) => message.queueId === queueId)?.opened) return;
+  markOpened(queueId);
 }
 
 function startWatchingScroll(container: HTMLElement): void {
@@ -191,22 +193,32 @@ function startWatchingScroll(container: HTMLElement): void {
           void updateInbox();
           continue;
         }
-        const queueId = (entry.target as HTMLElement).dataset.queueId;
-        if (!queueId || !isHalfOnScreen(entry, container)) continue;
-        // A report queued before the message was marked opened can still arrive.
-        if (shownMessages.find((message) => message.queueId === queueId)?.opened) continue;
-        markOpened(queueId);
+        // isIntersecting is also true when only a sliver of the row shows.
+        if (entry.intersectionRatio >= 0.5) markSeen(entry.target);
       }
     },
-    // No root, so rows past the window edge don't count. 5% steps re-check tall rows as they scroll.
-    { threshold: Array.from({ length: 21 }, (_, step) => step / 20) }
+    // No root, so rows past the window edge don't count.
+    { threshold: 0.5 }
+  );
+  const middleObserver = new IntersectionObserver(
+    (entries) => {
+      if (observer !== scrollObserver) return;
+      for (const entry of entries) {
+        if (entry.isIntersecting) markSeen(entry.target);
+      }
+    },
+    // A row too tall to ever be half on screen counts once it covers the middle of the list.
+    { root: container, rootMargin: '-50% 0px -50% 0px' }
   );
   scrollObserver = observer;
+  listMiddleObserver = middleObserver;
 }
 
 function stopWatchingScroll(): void {
   scrollObserver?.disconnect();
   scrollObserver = null;
+  listMiddleObserver?.disconnect();
+  listMiddleObserver = null;
 }
 
 function filterInboxMessages(messages: InboxMessage[]): InboxMessage[] {
@@ -448,10 +460,12 @@ function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): vo
   container.querySelectorAll<HTMLElement>('.gist-inbox-message-row').forEach((row, index) => {
     const queueId = messages[index]?.queueId;
     if (!queueId) return;
-    if (messages[index].opened) {
-      scrollObserver?.unobserve(row);
-    } else {
-      scrollObserver?.observe(row);
+    for (const observer of [scrollObserver, listMiddleObserver]) {
+      if (messages[index].opened) {
+        observer?.unobserve(row);
+      } else {
+        observer?.observe(row);
+      }
     }
   });
 }
