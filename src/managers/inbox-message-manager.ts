@@ -1,6 +1,6 @@
 import Gist from '../gist';
 import { getKeyFromLocalStore, setKeyToLocalStore } from '../utilities/local-storage';
-import { getHashedUserToken } from './user-manager';
+import { getHashedUserToken, getUserToken } from './user-manager';
 import { log } from '../utilities/log';
 import { logUserMessageView } from '../services/log-service';
 import { updateMessage } from '../services/message-service';
@@ -24,29 +24,43 @@ const inboxMessagesLocalStoreName = 'gist.web.inbox.messages';
 const inboxMessagesLocalStoreCacheInMinutes = 60;
 
 export async function updateInboxMessagesLocalStore(messages: InboxMessage[]): Promise<void> {
-  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  if (!inboxLocalStoreName) return;
+  const store = await getInboxStore();
+  if (!store.name) return;
 
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
 
-  setKeyToLocalStore(inboxLocalStoreName, messages, expiryDate);
+  setKeyToLocalStore(store.name, messages, expiryDate);
 
-  Gist.events.dispatch(messageInboxUpdatedEventName, messages);
+  if (store.isCurrent()) {
+    Gist.events.dispatch(messageInboxUpdatedEventName, readInboxMessages(store.name));
+  }
 }
 
 export async function getInboxMessagesFromLocalStore(): Promise<InboxMessage[]> {
   const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
   if (!inboxLocalStoreName) return [];
+  return readInboxMessages(inboxLocalStoreName);
+}
 
-  const storedMessages = (getKeyFromLocalStore(inboxLocalStoreName) as InboxMessage[] | null) ?? [];
-  const now = new Date();
+/** Tells inbox listeners nobody is signed in, before anything can sign someone in. */
+export function publishSignedOutInbox(): void {
+  Gist.events.dispatch(messageInboxUpdatedEventName, []);
+}
 
-  return storedMessages.filter((message) => {
-    if (!message.expiry) return true;
-    const expiryDate = new Date(message.expiry);
-    return expiryDate > now;
-  });
+/**
+ * Tells inbox listeners what the current user's inbox holds. Called when the user
+ * changes, so a badge stops showing the previous user's count (0 after a reset)
+ * without waiting for the next queue fetch.
+ */
+export async function publishInboxMessages(): Promise<void> {
+  const store = await getInboxStore();
+  // Another change of user while this one was looked up publishes its own inbox.
+  if (!store.isCurrent()) return;
+  Gist.events.dispatch(
+    messageInboxUpdatedEventName,
+    store.name ? readInboxMessages(store.name) : []
+  );
 }
 
 export async function getInboxMessagesByTopic(topic: string | null): Promise<InboxMessage[]> {
@@ -62,8 +76,8 @@ export async function getInboxMessagesByTopic(topic: string | null): Promise<Inb
 }
 
 export async function updateInboxMessageOpenState(queueId: string, opened: boolean): Promise<void> {
-  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  if (!inboxLocalStoreName) return;
+  const store = await getInboxStore();
+  if (!store.name) return;
 
   const response = await updateMessage(queueId, { opened });
 
@@ -73,20 +87,23 @@ export async function updateInboxMessageOpenState(queueId: string, opened: boole
     throw new Error(errorMsg);
   }
 
-  const messages = await getInboxMessagesFromLocalStore();
-  let updatedMessage: InboxMessage | null = null;
-  const updatedMessages = messages.map((message) => {
-    if (message.queueId === queueId) {
-      const updated = { ...message, opened };
-      updatedMessage = updated;
-      return updated;
-    }
-    return message;
-  });
+  // The user changed while the request was out: the message isn't in this
+  // user's inbox, and the previous user's cache is theirs to refresh.
+  if (!store.isCurrent()) {
+    log(
+      `User changed while inbox message ${queueId} was being updated, leaving the inbox cache alone.`
+    );
+    return;
+  }
 
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  setKeyToLocalStore(inboxLocalStoreName, updatedMessages, expiryDate);
+  let updatedMessage: InboxMessage | null = null;
+  const updatedMessages = commitInboxMessages(store.name, (messages) =>
+    messages.map((message) => {
+      if (message.queueId !== queueId) return message;
+      updatedMessage = { ...message, opened };
+      return updatedMessage;
+    })
+  );
 
   if (updatedMessage) {
     const action = opened ? 'opened' : 'unopened';
@@ -96,20 +113,24 @@ export async function updateInboxMessageOpenState(queueId: string, opened: boole
     });
   }
 
-  Gist.events.dispatch(messageInboxUpdatedEventName, await getInboxMessagesFromLocalStore());
+  // An inboxMessageAction listener may have changed the user.
+  if (store.isCurrent()) {
+    Gist.events.dispatch(messageInboxUpdatedEventName, updatedMessages);
+  }
 }
 
 export async function removeInboxMessage(queueId: string): Promise<void> {
-  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  if (!inboxLocalStoreName) return;
+  const store = await getInboxStore();
+  if (!store.name || !store.isCurrent()) return;
 
-  const messages = await getInboxMessagesFromLocalStore();
-  const removedMessage = messages.find((message) => message.queueId === queueId) ?? null;
-  const filteredMessages = messages.filter((message) => message.queueId !== queueId);
-
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  setKeyToLocalStore(inboxLocalStoreName, filteredMessages, expiryDate);
+  let removedMessage: InboxMessage | null = null;
+  const filteredMessages = commitInboxMessages(store.name, (messages) =>
+    messages.filter((message) => {
+      if (message.queueId !== queueId) return true;
+      removedMessage = message;
+      return false;
+    })
+  );
 
   if (removedMessage) {
     Gist.events.dispatch(inboxMessageEventName, {
@@ -118,12 +139,49 @@ export async function removeInboxMessage(queueId: string): Promise<void> {
     });
   }
 
-  Gist.events.dispatch(messageInboxUpdatedEventName, await getInboxMessagesFromLocalStore());
+  // An inboxMessageAction listener may have changed the user.
+  if (store.isCurrent()) {
+    Gist.events.dispatch(messageInboxUpdatedEventName, filteredMessages);
+  }
 
   const response = await logUserMessageView(queueId);
   if (!response || response.status < 200 || response.status >= 300) {
     log(`Failed to log inbox message view: ${response?.status ?? 'unknown error'}`);
   }
+}
+
+function readInboxMessages(inboxLocalStoreName: string): InboxMessage[] {
+  const storedMessages = (getKeyFromLocalStore(inboxLocalStoreName) as InboxMessage[] | null) ?? [];
+  const now = new Date();
+
+  return storedMessages.filter((message) => {
+    if (!message.expiry) return true;
+    const expiryDate = new Date(message.expiry);
+    return expiryDate > now;
+  });
+}
+
+// Reads, changes and writes one user's cached inbox with nothing awaited in
+// between, so updates that finish together can't overwrite each other's change.
+function commitInboxMessages(
+  inboxLocalStoreName: string,
+  change: (messages: InboxMessage[]) => InboxMessage[]
+): InboxMessage[] {
+  const messages = change(readInboxMessages(inboxLocalStoreName));
+
+  const expiryDate = new Date();
+  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
+  setKeyToLocalStore(inboxLocalStoreName, messages, expiryDate);
+
+  return messages;
+}
+
+// The signed-in user's cache key (null when nobody is). isCurrent() says, with nothing awaited,
+// whether that user is still signed in: the key is a hash, which is awaited.
+async function getInboxStore(): Promise<{ name: string | null; isCurrent: () => boolean }> {
+  const userToken = getUserToken();
+  const name = await getInboxMessagesLocalStoreName();
+  return { name, isCurrent: () => getUserToken() === userToken };
 }
 
 async function getInboxMessagesLocalStoreName(): Promise<string | null> {

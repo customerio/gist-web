@@ -50,6 +50,8 @@ import {
   getInboxMessagesFromLocalStore,
   updateInboxMessageOpenState,
   removeInboxMessage,
+  publishInboxMessages,
+  publishSignedOutInbox,
 } from './managers/inbox-message-manager';
 import { isInboxEnabled, initializeInboxFromCache } from './managers/inbox-config-manager';
 import { destroyInbox } from './managers/inbox-component-manager';
@@ -202,10 +204,14 @@ export default class Gist {
       return;
     }
     // Before the first await, so this never drops a JWT the app sets right after it.
-    if (setUserToken(userToken, expiryDate)) {
+    const userChanged = setUserToken(userToken, expiryDate);
+    if (userChanged) {
       applyUserTokenChange();
     }
     stopSSEListener(true);
+    if (userChanged) {
+      await publishInboxMessages();
+    }
     await startQueueListener();
   }
 
@@ -236,6 +242,7 @@ export default class Gist {
     // Before setup(), setup starts the queue for whoever the JWT names.
     if (!userChanged || !this.initialized) return;
     stopSSEListener(true);
+    await publishInboxMessages();
     await startQueueListener();
   }
 
@@ -270,10 +277,13 @@ export default class Gist {
     clearUserToken();
     applyUserTokenChange();
     destroyInbox();
+    stopSSEListener(true);
+    // Before any await, so inbox badges show 0 even when someone signs in straight after.
+    publishSignedOutInbox();
     if (this.config.useAnonymousSession) {
       useGuestSession();
+      await publishInboxMessages();
     }
-    stopSSEListener(true);
     await startQueueListener();
   }
 
