@@ -127,7 +127,9 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 
   const inboxMessages = filterInboxMessages(messages);
-  latestMessages = new Map(inboxMessages.map((message) => [message.queueId ?? '', message]));
+  latestMessages = new Map(
+    inboxMessages.flatMap((message) => (message.queueId ? [[message.queueId, message]] : []))
+  );
   if (inboxMessages.length === 0) {
     destroyInbox();
     return;
@@ -363,7 +365,8 @@ function renderPanel(
       if (!actionConfig) return;
 
       // Rows aren't redrawn when a message is only marked opened, so use its latest copy.
-      handleInboxAction(latestMessages.get(message.queueId ?? '') ?? message, actionConfig);
+      const latest = message.queueId ? latestMessages.get(message.queueId) : undefined;
+      handleInboxAction(latest ?? message, actionConfig);
     };
 
     if (templates) {

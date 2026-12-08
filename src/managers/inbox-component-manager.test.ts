@@ -546,6 +546,21 @@ describe('inbox-component-manager', () => {
       );
     });
 
+    it('reports the clicked message when messages have no queueId', async () => {
+      const first = makeInboxMessage({ messageId: 'm1', queueId: undefined, priority: 1 });
+      const second = makeInboxMessage({ messageId: 'm2', queueId: undefined, priority: 2 });
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue([first, second]);
+      const jistEl = await openPanelAndGetJist();
+
+      fireAction(jistEl, 'myAction', { behavior: 'performAction' });
+
+      expect(Gist.events.dispatch).toHaveBeenCalledWith(
+        'inboxMessageAction',
+        expect.objectContaining({ message: expect.objectContaining({ messageId: 'm1' }) })
+      );
+    });
+
     it('ignores action when event data has no valid behavior', async () => {
       setupPanelWithMessage(makeInboxMessage());
       const jistEl = await openPanelAndGetJist();
