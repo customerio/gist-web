@@ -180,13 +180,17 @@ function startWatchingScroll(): void {
     // Reports queued before the panel closed or redrew still arrive after disconnect().
     if (observer !== scrollObserver) return;
     for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      if (entry.target.id === LOAD_MORE_ID) {
-        observer.unobserve(entry.target);
+      const target = entry.target as HTMLElement;
+      // A row set back to unread first reports where it already is, which isn't a new view.
+      const rewatched = 'wasOpened' in target.dataset;
+      delete target.dataset.wasOpened;
+      if (!entry.isIntersecting || rewatched) continue;
+      if (target.id === LOAD_MORE_ID) {
+        observer.unobserve(target);
         visibleCount += INBOX_BATCH_SIZE;
         void updateInbox();
       } else {
-        markOpened(entry.target.parentElement!);
+        markOpened(target.parentElement!);
       }
     }
   });
@@ -442,10 +446,14 @@ function placeLoadMoreTrigger(container: HTMLElement, hasMore: boolean): void {
 function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): void {
   container.querySelectorAll<HTMLElement>('.gist-inbox-message-row').forEach((row, index) => {
     const message = messages[index];
-    const marker = row.querySelector(`:scope > .${SEEN_MARKER_CLASS}`);
+    const marker = row.querySelector<HTMLElement>(`:scope > .${SEEN_MARKER_CLASS}`);
     if (!message.queueId || !marker) return;
-    if (message.opened) scrollObserver?.unobserve(marker);
-    else scrollObserver?.observe(marker);
+    if (message.opened) {
+      scrollObserver?.unobserve(marker);
+      marker.dataset.wasOpened = '';
+    } else {
+      scrollObserver?.observe(marker);
+    }
   });
 }
 

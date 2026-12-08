@@ -412,6 +412,18 @@ describe('inbox-component-manager', () => {
       await updateInbox([message]);
       expect(MockIntersectionObserver.latest!.observed.has(marker)).toBe(false);
     });
+
+    it('waits for a row set back to unread to scroll back into view', async () => {
+      const message = makeInboxMessage({ queueId: 'q1', opened: true });
+      await openPanelWith([message]);
+      await updateInbox([{ ...message, opened: false }]);
+
+      scrollIntoView('q1');
+      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+
+      scrollIntoView('q1');
+      expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
+    });
   });
 
   describe('loading more messages', () => {
