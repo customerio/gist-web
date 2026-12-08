@@ -131,11 +131,19 @@ class MockIntersectionObserver {
   }
 }
 
-function scrollTo(target: Element | undefined) {
+function scrollTo(
+  target: Element | undefined,
+  { observer = MockIntersectionObserver.latest!, ratio = 1 } = {}
+) {
   if (!target) return;
-  const observer = MockIntersectionObserver.latest!;
   observer['callback'](
-    [{ target, isIntersecting: true } as unknown as IntersectionObserverEntry],
+    [
+      {
+        target,
+        isIntersecting: true,
+        intersectionRatio: ratio,
+      } as unknown as IntersectionObserverEntry,
+    ],
     observer as unknown as IntersectionObserver
   );
 }
@@ -348,20 +356,62 @@ describe('inbox-component-manager', () => {
       expect(MockIntersectionObserver.latest?.observed.size).toBe(1);
     });
 
-    it('stops marking messages opened once the panel is closed', async () => {
+    it('ignores reports that arrive after the panel is closed', async () => {
       vi.mocked(getBranding).mockReturnValue(makeBranding());
-      const messages = [makeInboxMessage({ opened: false })];
+      const messages = makeManyInboxMessages(25);
       vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
 
       await updateInbox(messages);
       const button = document.getElementById('gist-inbox-button')!;
       button.click();
-      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(1));
+      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(21));
+      const observer = MockIntersectionObserver.latest!;
+      const row = document.querySelector('.gist-inbox-message-row')!;
+      const trigger = document.getElementById('gist-inbox-load-more')!;
 
       button.click();
-      scrollIntoView('q1');
+      scrollTo(row, { observer });
+      scrollTo(trigger, { observer });
+      button.click();
+
+      await vi.waitFor(() =>
+        expect(document.querySelectorAll('.gist-inbox-message-row')).toHaveLength(20)
+      );
+      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+    });
+
+    it('does not mark a row opened when only a sliver of it is on screen', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [makeInboxMessage({ queueId: 'q1', opened: false })];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(1));
+
+      scrollTo(document.querySelector('.gist-inbox-message-row')!, { ratio: 0.1 });
 
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+    });
+
+    it('watches a row again when its message goes back to unread', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const message = makeInboxMessage({ queueId: 'q1', opened: true });
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue([message]);
+
+      await updateInbox([message]);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+      const row = document.querySelector('.gist-inbox-message-row')!;
+      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(false);
+
+      await updateInbox([{ ...message, opened: false }]);
+      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(true);
+
+      await updateInbox([message]);
+      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(false);
     });
   });
 
@@ -402,6 +452,20 @@ describe('inbox-component-manager', () => {
 
       expect(rowCount()).toBe(20);
       expect(loadMoreTrigger()).toBeNull();
+    });
+
+    it('keeps the rows already shown when the next batch loads', async () => {
+      await openPanelWith(makeManyInboxMessages(45));
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+      const firstBatch = [...document.querySelectorAll('.gist-inbox-message-row')];
+
+      scrollToBottom();
+      await vi.waitFor(() => expect(rowCount()).toBe(40));
+
+      const rows = [...document.querySelectorAll('.gist-inbox-message-row')];
+      firstBatch.forEach((row, i) => expect(rows[i]).toBe(row));
     });
 
     it('goes back to the first 20 when the panel is closed and reopened', async () => {
@@ -558,6 +622,24 @@ describe('inbox-component-manager', () => {
       expect(Gist.events.dispatch).toHaveBeenCalledWith(
         'inboxMessageAction',
         expect.objectContaining({ message: expect.objectContaining({ messageId: 'm1' }) })
+      );
+    });
+
+    it('reports the current message when a kept row without a queueId is replaced', async () => {
+      const first = makeInboxMessage({ messageId: 'm1', queueId: undefined });
+      setupPanelWithMessage(first);
+      const jistEl = await openPanelAndGetJist();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+
+      await updateInbox([{ ...first, messageId: 'm2' }]);
+      expect(document.querySelector('jist-template')).toBe(jistEl);
+      fireAction(jistEl, 'myAction', { behavior: 'performAction' });
+
+      expect(Gist.events.dispatch).toHaveBeenCalledWith(
+        'inboxMessageAction',
+        expect.objectContaining({ message: expect.objectContaining({ messageId: 'm2' }) })
       );
     });
 

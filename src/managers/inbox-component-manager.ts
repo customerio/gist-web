@@ -35,8 +35,9 @@ let initialized = false;
 let panelOpen = false;
 let visibleCount = INBOX_BATCH_SIZE;
 let scrollObserver: IntersectionObserver | null = null;
-let renderedRowsKey: string | null = null;
-let latestMessages = new Map<string, InboxMessage>();
+let renderedStyleKey: string | null = null;
+let renderedRowKeys: string[] = [];
+let shownMessages: InboxMessage[] = [];
 const pendingOpenStateUpdates = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
 let systemSchemeHandler: (() => void) | null = null;
@@ -127,9 +128,6 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 
   const inboxMessages = filterInboxMessages(messages);
-  latestMessages = new Map(
-    inboxMessages.flatMap((message) => (message.queueId ? [[message.queueId, message]] : []))
-  );
   if (inboxMessages.length === 0) {
     destroyInbox();
     return;
@@ -161,16 +159,42 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 }
 
-function markOpened(row: Element, queueId: string): void {
+function markOpened(observer: IntersectionObserver, row: Element, queueId: string): void {
   if (pendingOpenStateUpdates.has(queueId)) return;
   pendingOpenStateUpdates.add(queueId);
   void updateInboxMessageOpenState(queueId, true)
-    .then(() => scrollObserver?.unobserve(row))
+    .then(() => observer.unobserve(row))
     // Already logged. The row stays watched, so scrolling back to it retries.
     .catch(() => {})
     .finally(() => {
       pendingOpenStateUpdates.delete(queueId);
     });
+}
+
+function startWatchingScroll(): void {
+  stopWatchingScroll();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      // Reports queued before the panel closed or redrew still arrive after disconnect().
+      if (observer !== scrollObserver) return;
+      for (const entry of entries) {
+        if (entry.target.id === LOAD_MORE_ID) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          visibleCount += INBOX_BATCH_SIZE;
+          void updateInbox();
+          continue;
+        }
+        // isIntersecting is also true when only a sliver of the row shows.
+        if (entry.intersectionRatio < 0.5) continue;
+        const queueId = (entry.target as HTMLElement).dataset.queueId;
+        if (queueId) markOpened(observer, entry.target, queueId);
+      }
+    },
+    // No root, so rows cut off by the window edge don't count.
+    { threshold: 0.5 }
+  );
+  scrollObserver = observer;
 }
 
 function stopWatchingScroll(): void {
@@ -286,119 +310,40 @@ function renderPanel(
 
   const templates = getTemplates() as Record<string, unknown> | null;
 
-  // Rows don't show whether a message is opened, so marking one opened mid-scroll shouldn't redraw them.
-  const rowsKey = JSON.stringify([
-    messages.map((message) => [
-      message.queueId,
-      (message as Record<string, unknown>).type,
-      message.properties,
-    ]),
-    hasMore,
-    pattern,
-    branding?.theme,
-    templates,
-    jistMode,
-  ]);
-  if (wasOpen && rowsKey === renderedRowsKey) return;
-  renderedRowsKey = rowsKey;
-
-  // Redrawing the rows, such as after loading more, would otherwise jump back to the top.
-  const scrollTop = wasOpen ? container.scrollTop : 0;
-  container.innerHTML = '';
-
-  const messagesContainer = container;
-  stopWatchingScroll();
-  scrollObserver = new IntersectionObserver(
-    (entries) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        if (entry.target.id === LOAD_MORE_ID) {
-          scrollObserver?.unobserve(entry.target);
-          visibleCount += INBOX_BATCH_SIZE;
-          void updateInbox();
-          continue;
-        }
-        const queueId = (entry.target as HTMLElement).dataset.queueId;
-        if (queueId) markOpened(entry.target, queueId);
-      }
-    },
-    { root: messagesContainer, threshold: 0.5 }
+  // Rows don't show whether a message is opened, so they're kept when only that changes.
+  const styleKey = JSON.stringify([pattern, branding?.theme, templates, jistMode]);
+  const rowKeys = messages.map((message) =>
+    JSON.stringify([message.queueId, (message as Record<string, unknown>).type, message.properties])
   );
+  const keepRows =
+    wasOpen &&
+    scrollObserver !== null &&
+    styleKey === renderedStyleKey &&
+    renderedRowKeys.length <= rowKeys.length &&
+    renderedRowKeys.every((key, index) => key === rowKeys[index]);
 
-  messages.forEach((message, index) => {
-    const row = el('div', { className: 'gist-inbox-message-row' });
-    row.style.padding = '12px 16px';
-    row.style.cursor = 'pointer';
-    row.addEventListener('mouseenter', () => {
-      row.style.background = pattern.hoverBackground;
-    });
-    row.addEventListener('mouseleave', () => {
-      row.style.background = '';
-    });
-
-    const jistEl = document.createElement('jist-template');
-
-    row.appendChild(jistEl);
-    container!.appendChild(row);
-
-    if (!message.opened && message.queueId) {
-      row.dataset.queueId = message.queueId;
-      scrollObserver?.observe(row);
-    }
-
-    const jist = jistEl as unknown as {
-      template: string | null;
-      templates: Record<string, unknown>;
-      data: Record<string, unknown>;
-      theme: Record<string, unknown> | null;
-      mode: JistMode;
-      formatDate: ((isoString: string, name: string) => string) | null;
-      onAction:
-        | ((event: { name: string; data: unknown; meta: Record<string, unknown> | null }) => void)
-        | null;
-    };
-
-    jist.onAction = (event) => {
-      log(`Inbox action: ${event.name}`);
-
-      const actionConfig = parseActionConfig(event.data);
-      if (!actionConfig) return;
-
-      // Rows aren't redrawn when a message is only marked opened, so use its latest copy.
-      const latest = message.queueId ? latestMessages.get(message.queueId) : undefined;
-      handleInboxAction(latest ?? message, actionConfig);
-    };
-
-    if (templates) {
-      jist.templates = templates;
-    }
-
-    if (branding?.theme) {
-      jist.theme = branding.theme as Record<string, unknown>;
-    }
-
-    jist.mode = jistMode;
-    jist.formatDate = formatRelativeDate;
-    jist.data = (message.properties ?? {}) as unknown as Record<string, unknown>;
-
-    jist.template = ((message as Record<string, unknown>).type as string) ?? null;
-
-    if (index < messages.length - 1) {
-      const divider = el('div', { className: 'gist-inbox-divider' });
-      divider.style.height = '1px';
-      divider.style.background = pattern.dividerColor;
-      divider.style.margin = '0';
-      container!.appendChild(divider);
-    }
-  });
-
-  if (hasMore) {
-    const loadMoreTrigger = el('div', { id: LOAD_MORE_ID });
-    container.appendChild(loadMoreTrigger);
-    scrollObserver?.observe(loadMoreTrigger);
+  const scrollTop = wasOpen ? container.scrollTop : 0;
+  if (!keepRows) {
+    container.innerHTML = '';
+    renderedRowKeys = [];
+    startWatchingScroll();
   }
 
-  container.scrollTop = scrollTop;
+  shownMessages = messages;
+  for (let index = renderedRowKeys.length; index < messages.length; index++) {
+    if (index > 0) container.appendChild(renderDivider(pattern));
+    container.appendChild(
+      renderRow(messages[index], index, pattern, branding, templates, jistMode)
+    );
+  }
+  renderedRowKeys = rowKeys;
+  renderedStyleKey = styleKey;
+
+  placeLoadMoreTrigger(container, hasMore);
+  watchUnopenedRows(container, messages);
+
+  // Redrawing every row would otherwise jump back to the top.
+  if (!keepRows) container.scrollTop = scrollTop;
 
   if (isNew) {
     requestAnimationFrame(() => {
@@ -407,6 +352,101 @@ function renderPanel(
   } else {
     panel.classList.add('gist-inbox-panel--open');
   }
+}
+
+function renderRow(
+  message: InboxMessage,
+  index: number,
+  pattern: InboxPattern,
+  branding: Branding | null,
+  templates: Record<string, unknown> | null,
+  jistMode: JistMode
+): HTMLElement {
+  const row = el('div', { className: 'gist-inbox-message-row' });
+  row.style.padding = '12px 16px';
+  row.style.cursor = 'pointer';
+  row.addEventListener('mouseenter', () => {
+    row.style.background = pattern.hoverBackground;
+  });
+  row.addEventListener('mouseleave', () => {
+    row.style.background = '';
+  });
+  if (message.queueId) {
+    row.dataset.queueId = message.queueId;
+  }
+
+  const jistEl = document.createElement('jist-template');
+  row.appendChild(jistEl);
+
+  const jist = jistEl as unknown as {
+    template: string | null;
+    templates: Record<string, unknown>;
+    data: Record<string, unknown>;
+    theme: Record<string, unknown> | null;
+    mode: JistMode;
+    formatDate: ((isoString: string, name: string) => string) | null;
+    onAction:
+      | ((event: { name: string; data: unknown; meta: Record<string, unknown> | null }) => void)
+      | null;
+  };
+
+  jist.onAction = (event) => {
+    log(`Inbox action: ${event.name}`);
+
+    const actionConfig = parseActionConfig(event.data);
+    if (!actionConfig) return;
+
+    // Kept rows can outlive the message they were drawn with, so report the current one.
+    handleInboxAction(shownMessages[index] ?? message, actionConfig);
+  };
+
+  if (templates) {
+    jist.templates = templates;
+  }
+
+  if (branding?.theme) {
+    jist.theme = branding.theme as Record<string, unknown>;
+  }
+
+  jist.mode = jistMode;
+  jist.formatDate = formatRelativeDate;
+  jist.data = (message.properties ?? {}) as unknown as Record<string, unknown>;
+
+  jist.template = ((message as Record<string, unknown>).type as string) ?? null;
+
+  return row;
+}
+
+function renderDivider(pattern: InboxPattern): HTMLElement {
+  const divider = el('div', { className: 'gist-inbox-divider' });
+  divider.style.height = '1px';
+  divider.style.background = pattern.dividerColor;
+  divider.style.margin = '0';
+  return divider;
+}
+
+function placeLoadMoreTrigger(container: HTMLElement, hasMore: boolean): void {
+  let trigger = document.getElementById(LOAD_MORE_ID);
+  if (!hasMore) {
+    if (trigger) scrollObserver?.unobserve(trigger);
+    trigger?.remove();
+    return;
+  }
+  trigger ??= el('div', { id: LOAD_MORE_ID });
+  container.appendChild(trigger);
+  scrollObserver?.observe(trigger);
+}
+
+function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): void {
+  container.querySelectorAll<HTMLElement>('.gist-inbox-message-row').forEach((row, index) => {
+    const queueId = messages[index]?.queueId;
+    if (!queueId || pendingOpenStateUpdates.has(queueId)) return;
+    if (messages[index].opened) {
+      scrollObserver?.unobserve(row);
+    } else {
+      scrollObserver?.observe(row);
+    }
+  });
 }
 
 export function destroyInbox(): void {
