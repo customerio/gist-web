@@ -159,11 +159,10 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 }
 
-function markOpened(observer: IntersectionObserver, row: Element, queueId: string): void {
+function markOpened(queueId: string): void {
   if (pendingOpenStateUpdates.has(queueId)) return;
   pendingOpenStateUpdates.add(queueId);
   void updateInboxMessageOpenState(queueId, true)
-    .then(() => observer.unobserve(row))
     // Already logged. The row stays watched, so scrolling back to it retries.
     .catch(() => {})
     .finally(() => {
@@ -171,7 +170,14 @@ function markOpened(observer: IntersectionObserver, row: Element, queueId: strin
     });
 }
 
-function startWatchingScroll(): void {
+// Half the row, or half the list for a row too tall to ever be half on screen.
+function isHalfOnScreen(entry: IntersectionObserverEntry, container: HTMLElement): boolean {
+  const shown = entry.intersectionRect.height;
+  const needed = Math.min(entry.boundingClientRect.height, container.clientHeight) / 2;
+  return shown > 0 && shown >= needed;
+}
+
+function startWatchingScroll(container: HTMLElement): void {
   stopWatchingScroll();
   const observer = new IntersectionObserver(
     (entries) => {
@@ -185,14 +191,15 @@ function startWatchingScroll(): void {
           void updateInbox();
           continue;
         }
-        // isIntersecting is also true when only a sliver of the row shows.
-        if (entry.intersectionRatio < 0.5) continue;
         const queueId = (entry.target as HTMLElement).dataset.queueId;
-        if (queueId) markOpened(observer, entry.target, queueId);
+        if (!queueId || !isHalfOnScreen(entry, container)) continue;
+        // A report queued before the message was marked opened can still arrive.
+        if (shownMessages.find((message) => message.queueId === queueId)?.opened) continue;
+        markOpened(queueId);
       }
     },
-    // No root, so rows cut off by the window edge don't count.
-    { threshold: 0.5 }
+    // No root, so rows past the window edge don't count. 5% steps re-check tall rows as they scroll.
+    { threshold: Array.from({ length: 21 }, (_, step) => step / 20) }
   );
   scrollObserver = observer;
 }
@@ -326,7 +333,7 @@ function renderPanel(
   if (!keepRows) {
     container.innerHTML = '';
     renderedRowKeys = [];
-    startWatchingScroll();
+    startWatchingScroll(container);
   }
 
   shownMessages = messages;
@@ -440,7 +447,7 @@ function placeLoadMoreTrigger(container: HTMLElement, hasMore: boolean): void {
 function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): void {
   container.querySelectorAll<HTMLElement>('.gist-inbox-message-row').forEach((row, index) => {
     const queueId = messages[index]?.queueId;
-    if (!queueId || pendingOpenStateUpdates.has(queueId)) return;
+    if (!queueId) return;
     if (messages[index].opened) {
       scrollObserver?.unobserve(row);
     } else {

@@ -131,17 +131,21 @@ class MockIntersectionObserver {
   }
 }
 
+const LIST_HEIGHT = 400;
+
 function scrollTo(
   target: Element | undefined,
-  { observer = MockIntersectionObserver.latest!, ratio = 1 } = {}
+  { observer = MockIntersectionObserver.latest!, ratio = 1, rowHeight = 100 } = {}
 ) {
   if (!target) return;
   observer['callback'](
     [
       {
         target,
-        isIntersecting: true,
+        isIntersecting: ratio > 0,
         intersectionRatio: ratio,
+        intersectionRect: { height: ratio * rowHeight },
+        boundingClientRect: { height: rowHeight },
       } as unknown as IntersectionObserverEntry,
     ],
     observer as unknown as IntersectionObserver
@@ -179,6 +183,7 @@ describe('inbox-component-manager', () => {
     vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue([]);
     window.matchMedia = mockMatchMedia();
     MockIntersectionObserver.latest = null;
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(LIST_HEIGHT);
     window.IntersectionObserver =
       MockIntersectionObserver as unknown as typeof IntersectionObserver;
   });
@@ -392,6 +397,71 @@ describe('inbox-component-manager', () => {
       scrollTo(document.querySelector('.gist-inbox-message-row')!, { ratio: 0.1 });
 
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+    });
+
+    it('marks a row taller than the list opened once it fills half the list', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [makeInboxMessage({ queueId: 'q1', opened: false })];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(1));
+      const row = document.querySelector('.gist-inbox-message-row')!;
+
+      scrollTo(row, { ratio: 0.15, rowHeight: 1000 });
+      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+
+      scrollTo(row, { ratio: 0.2, rowHeight: 1000 });
+      expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
+    });
+
+    it('does not mark a row whose message is already opened', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [makeInboxMessage({ queueId: 'q1', opened: true })];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-message-row')).not.toBeNull()
+      );
+
+      scrollTo(document.querySelector('.gist-inbox-message-row')!);
+
+      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+    });
+
+    it('keeps watching a redrawn row while its open-state update is in flight', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [
+        makeInboxMessage({ messageId: 'm1', queueId: 'q1', opened: false, priority: 1 }),
+        makeInboxMessage({ messageId: 'm2', queueId: 'q2', opened: false, priority: 2 }),
+      ];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+      let failUpdate: (error: Error) => void = () => {};
+      vi.mocked(updateInboxMessageOpenState).mockReturnValueOnce(
+        new Promise((_, reject) => {
+          failUpdate = reject;
+        })
+      );
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+      scrollIntoView('q1');
+
+      await updateInbox([
+        { ...messages[0], priority: 3 },
+        { ...messages[1], priority: 2 },
+      ]);
+      failUpdate(new Error('offline'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const redrawnRow = document.querySelector('[data-queue-id="q1"]')!;
+      expect(MockIntersectionObserver.latest!.observed.has(redrawnRow)).toBe(true);
     });
 
     it('watches a row again when its message goes back to unread', async () => {
