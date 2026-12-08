@@ -68,6 +68,9 @@ export const INBOX_CSS = `
 .gist-inbox-message-row {
   transition: background-color 0.15s ease;
 }
+#gist-inbox-load-more {
+  height: 1px;
+}
 @media (max-width: 424px) {
   #gist-inbox-panel {
     width: auto !important;

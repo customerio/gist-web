@@ -28,9 +28,13 @@ const BUTTON_ID = 'gist-inbox-button';
 const BADGE_ID = 'gist-inbox-badge';
 const PANEL_ID = 'gist-inbox-panel';
 const MESSAGES_CONTAINER_ID = 'gist-inbox-messages';
+const LOAD_MORE_ID = 'gist-inbox-load-more';
+const INBOX_BATCH_SIZE = 20;
 
 let initialized = false;
 let panelOpen = false;
+let visibleCount = INBOX_BATCH_SIZE;
+let scrollObserver: IntersectionObserver | null = null;
 const pendingOpenStateUpdates = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
 let systemSchemeHandler: (() => void) | null = null;
@@ -78,6 +82,8 @@ function resolveInboxPattern(
 export function resetInboxComponentState(): void {
   initialized = false;
   panelOpen = false;
+  visibleCount = INBOX_BATCH_SIZE;
+  stopWatchingScroll();
   pendingOpenStateUpdates.clear();
   if (systemSchemeQuery && systemSchemeHandler) {
     systemSchemeQuery.removeEventListener('change', systemSchemeHandler);
@@ -140,18 +146,27 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   renderButton(inboxPattern, inboxMessages);
 
   if (panelOpen) {
-    renderPanel(inboxPattern, inboxMessages, branding, rendererScheme ?? 'auto');
-
-    for (const message of inboxMessages) {
-      const queueId = message.queueId;
-      if (!message.opened && queueId && !pendingOpenStateUpdates.has(queueId)) {
-        pendingOpenStateUpdates.add(queueId);
-        void updateInboxMessageOpenState(queueId, true).finally(() => {
-          pendingOpenStateUpdates.delete(queueId);
-        });
-      }
-    }
+    renderPanel(
+      inboxPattern,
+      inboxMessages.slice(0, visibleCount),
+      inboxMessages.length > visibleCount,
+      branding,
+      rendererScheme ?? 'auto'
+    );
   }
+}
+
+function markOpened(queueId: string): void {
+  if (pendingOpenStateUpdates.has(queueId)) return;
+  pendingOpenStateUpdates.add(queueId);
+  void updateInboxMessageOpenState(queueId, true).finally(() => {
+    pendingOpenStateUpdates.delete(queueId);
+  });
+}
+
+function stopWatchingScroll(): void {
+  scrollObserver?.disconnect();
+  scrollObserver = null;
 }
 
 function filterInboxMessages(messages: InboxMessage[]): InboxMessage[] {
@@ -225,18 +240,22 @@ function openPanel(): void {
 
 function closePanel(): void {
   panelOpen = false;
+  visibleCount = INBOX_BATCH_SIZE;
+  stopWatchingScroll();
   document.getElementById(PANEL_ID)?.classList.remove('gist-inbox-panel--open');
 }
 
 function renderPanel(
   pattern: InboxPattern,
   messages: InboxMessage[],
+  hasMore: boolean,
   branding: Branding | null,
   jistMode: JistMode
 ): void {
   let panel = document.getElementById(PANEL_ID);
 
   const isNew = !panel;
+  const wasOpen = panel?.classList.contains('gist-inbox-panel--open') ?? false;
   if (isNew) {
     panel = el('div', { id: PANEL_ID });
     appendToBody(panel);
@@ -256,7 +275,28 @@ function renderPanel(
     panel.appendChild(container);
   }
 
+  // Rows are rebuilt on every inbox update, such as each message marked opened, so keep the scroll position.
+  const scrollTop = wasOpen ? container.scrollTop : 0;
   container.innerHTML = '';
+
+  const messagesContainer = container;
+  stopWatchingScroll();
+  scrollObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        scrollObserver?.unobserve(entry.target);
+        if (entry.target.id === LOAD_MORE_ID) {
+          visibleCount += INBOX_BATCH_SIZE;
+          void updateInbox();
+          continue;
+        }
+        const queueId = (entry.target as HTMLElement).dataset.queueId;
+        if (queueId) markOpened(queueId);
+      }
+    },
+    { root: messagesContainer, threshold: 0.5 }
+  );
 
   const templates = getTemplates() as Record<string, unknown> | null;
 
@@ -275,6 +315,11 @@ function renderPanel(
 
     row.appendChild(jistEl);
     container!.appendChild(row);
+
+    if (!message.opened && message.queueId) {
+      row.dataset.queueId = message.queueId;
+      scrollObserver?.observe(row);
+    }
 
     const jist = jistEl as unknown as {
       template: string | null;
@@ -320,6 +365,14 @@ function renderPanel(
     }
   });
 
+  if (hasMore) {
+    const loadMoreTrigger = el('div', { id: LOAD_MORE_ID });
+    container.appendChild(loadMoreTrigger);
+    scrollObserver?.observe(loadMoreTrigger);
+  }
+
+  container.scrollTop = scrollTop;
+
   if (isNew) {
     requestAnimationFrame(() => {
       panel!.classList.add('gist-inbox-panel--open');
@@ -333,6 +386,8 @@ export function destroyInbox(): void {
   document.getElementById(BUTTON_ID)?.remove();
   document.getElementById(PANEL_ID)?.remove();
   panelOpen = false;
+  visibleCount = INBOX_BATCH_SIZE;
+  stopWatchingScroll();
 }
 
 function isSafeUrl(url: string): boolean {
