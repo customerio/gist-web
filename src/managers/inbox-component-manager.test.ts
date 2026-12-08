@@ -424,6 +424,17 @@ describe('inbox-component-manager', () => {
       scrollIntoView('q1');
       expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
     });
+
+    it('keeps waiting after a late report arrives while the row is opened', async () => {
+      const message = makeInboxMessage({ queueId: 'q1', opened: false });
+      await openPanelWith([message]);
+      await updateInbox([{ ...message, opened: true }]);
+      scrollIntoView('q1');
+      await updateInbox([message]);
+
+      scrollIntoView('q1');
+      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
+    });
   });
 
   describe('loading more messages', () => {

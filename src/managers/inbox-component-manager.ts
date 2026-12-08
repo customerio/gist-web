@@ -162,8 +162,6 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
 function markOpened(row: HTMLElement): void {
   const queueId = row.dataset.queueId;
   if (!queueId || pendingOpenStateUpdates.has(queueId)) return;
-  // A report queued before the message was marked opened can still arrive.
-  if (shownMessages.find((message) => message.queueId === queueId)?.opened) return;
   pendingOpenStateUpdates.add(queueId);
   void updateInboxMessageOpenState(queueId, true)
     // Already logged. The row stays watched, so scrolling back to it retries.
@@ -181,17 +179,22 @@ function startWatchingScroll(): void {
     if (observer !== scrollObserver) return;
     for (const entry of entries) {
       const target = entry.target as HTMLElement;
-      // A row set back to unread first reports where it already is, which isn't a new view.
-      const rewatched = 'wasOpened' in target.dataset;
-      delete target.dataset.wasOpened;
-      if (!entry.isIntersecting || rewatched) continue;
       if (target.id === LOAD_MORE_ID) {
+        if (!entry.isIntersecting) continue;
         observer.unobserve(target);
         visibleCount += INBOX_BATCH_SIZE;
         void updateInbox();
-      } else {
-        markOpened(target.parentElement!);
+        continue;
       }
+      const row = target.parentElement!;
+      // A report queued before the message was marked opened can still arrive.
+      if (shownMessages.find((message) => message.queueId === row.dataset.queueId)?.opened) {
+        continue;
+      }
+      // A row set back to unread first reports where it already is, which isn't a new view.
+      const rewatched = 'wasOpened' in target.dataset;
+      delete target.dataset.wasOpened;
+      if (entry.isIntersecting && !rewatched) markOpened(row);
     }
   });
   scrollObserver = observer;
