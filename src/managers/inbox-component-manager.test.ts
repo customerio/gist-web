@@ -116,17 +116,9 @@ function makeInboxMessage(overrides: Partial<InboxMessage> = {}): InboxMessage {
 
 class MockIntersectionObserver {
   static latest: MockIntersectionObserver | null = null;
-  static latestListMiddle: MockIntersectionObserver | null = null;
   observed = new Set<Element>();
-  constructor(
-    private callback: IntersectionObserverCallback,
-    options?: IntersectionObserverInit
-  ) {
-    if (options?.rootMargin) {
-      MockIntersectionObserver.latestListMiddle = this;
-    } else {
-      MockIntersectionObserver.latest = this;
-    }
+  constructor(private callback: IntersectionObserverCallback) {
+    MockIntersectionObserver.latest = this;
   }
   observe(target: Element) {
     this.observed.add(target);
@@ -140,30 +132,22 @@ class MockIntersectionObserver {
 }
 
 function scrollTo(
-  target: Element | undefined,
-  {
-    observer = MockIntersectionObserver.latest!,
-    ratio = 1,
-    isIntersecting,
-  }: { observer?: MockIntersectionObserver; ratio?: number; isIntersecting?: boolean } = {}
+  target: Element | null | undefined,
+  { observer = MockIntersectionObserver.latest! } = {}
 ) {
   if (!target) return;
-  isIntersecting ??= ratio > 0;
   observer['callback'](
-    [
-      {
-        target,
-        isIntersecting,
-        intersectionRatio: ratio,
-      } as unknown as IntersectionObserverEntry,
-    ],
+    [{ target, isIntersecting: true } as unknown as IntersectionObserverEntry],
     observer as unknown as IntersectionObserver
   );
 }
 
+function seenMarker(row: Element | null) {
+  return row?.querySelector('.gist-inbox-seen-marker') ?? null;
+}
+
 function scrollIntoView(queueId: string) {
-  const observer = MockIntersectionObserver.latest!;
-  scrollTo([...observer.observed].find((r) => (r as HTMLElement).dataset.queueId === queueId));
+  scrollTo(seenMarker(document.querySelector(`[data-queue-id="${queueId}"]`)));
 }
 
 function makeManyInboxMessages(count: number): InboxMessage[] {
@@ -200,7 +184,6 @@ describe('inbox-component-manager', () => {
     vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue([]);
     window.matchMedia = mockMatchMedia();
     MockIntersectionObserver.latest = null;
-    MockIntersectionObserver.latestListMiddle = null;
     window.IntersectionObserver =
       MockIntersectionObserver as unknown as typeof IntersectionObserver;
   });
@@ -318,7 +301,7 @@ describe('inbox-component-manager', () => {
   });
 
   describe('opening the panel', () => {
-    const firstRow = () => document.querySelector('.gist-inbox-message-row')!;
+    const firstMarker = () => seenMarker(document.querySelector('.gist-inbox-message-row'));
 
     it('marks a message opened only once its row is scrolled into view', async () => {
       await openPanelWith([
@@ -326,7 +309,11 @@ describe('inbox-component-manager', () => {
         makeInboxMessage({ messageId: 'm2', queueId: 'q2', opened: true }),
         makeInboxMessage({ messageId: 'm3', queueId: 'q3', opened: false }),
       ]);
-      expect(MockIntersectionObserver.latest?.observed.size).toBe(2);
+      const observed = [...MockIntersectionObserver.latest!.observed];
+      expect(observed.map((marker) => marker.className)).toEqual([
+        'gist-inbox-seen-marker',
+        'gist-inbox-seen-marker',
+      ]);
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
 
       scrollIntoView('q1');
@@ -366,11 +353,11 @@ describe('inbox-component-manager', () => {
       await openPanelWith(makeManyInboxMessages(25));
       const observer = MockIntersectionObserver.latest!;
       const trigger = document.getElementById('gist-inbox-load-more')!;
-      const row = firstRow();
+      const marker = firstMarker();
 
       const button = document.getElementById('gist-inbox-button')!;
       button.click();
-      scrollTo(row, { observer });
+      scrollTo(marker, { observer });
       scrollTo(trigger, { observer });
       button.click();
 
@@ -380,30 +367,10 @@ describe('inbox-component-manager', () => {
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
     });
 
-    it('does not mark a row opened when only a sliver of it is on screen', async () => {
-      await openPanelWith([makeInboxMessage({ queueId: 'q1', opened: false })]);
-
-      scrollTo(firstRow(), { ratio: 0.1 });
-
-      expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
-    });
-
-    it('marks a row opened once it covers the middle of the list', async () => {
-      await openPanelWith([makeInboxMessage({ queueId: 'q1', opened: false })]);
-
-      scrollTo(firstRow(), {
-        observer: MockIntersectionObserver.latestListMiddle!,
-        ratio: 0,
-        isIntersecting: true,
-      });
-
-      expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
-    });
-
     it('does not mark a row whose message is already opened', async () => {
       await openPanelWith([makeInboxMessage({ queueId: 'q1', opened: true })]);
 
-      scrollTo(firstRow());
+      scrollTo(firstMarker());
 
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
     });
@@ -429,21 +396,21 @@ describe('inbox-component-manager', () => {
       failUpdate(new Error('offline'));
       await new Promise((resolve) => setTimeout(resolve, 0));
 
-      const redrawnRow = document.querySelector('[data-queue-id="q1"]')!;
-      expect(MockIntersectionObserver.latest!.observed.has(redrawnRow)).toBe(true);
+      const redrawnMarker = seenMarker(document.querySelector('[data-queue-id="q1"]'))!;
+      expect(MockIntersectionObserver.latest!.observed.has(redrawnMarker)).toBe(true);
     });
 
     it('watches a row again when its message goes back to unread', async () => {
       const message = makeInboxMessage({ queueId: 'q1', opened: true });
       await openPanelWith([message]);
-      const row = firstRow();
-      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(false);
+      const marker = firstMarker()!;
+      expect(MockIntersectionObserver.latest!.observed.has(marker)).toBe(false);
 
       await updateInbox([{ ...message, opened: false }]);
-      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(true);
+      expect(MockIntersectionObserver.latest!.observed.has(marker)).toBe(true);
 
       await updateInbox([message]);
-      expect(MockIntersectionObserver.latest!.observed.has(row)).toBe(false);
+      expect(MockIntersectionObserver.latest!.observed.has(marker)).toBe(false);
     });
   });
 
@@ -505,7 +472,7 @@ describe('inbox-component-manager', () => {
       await openPanelWith(makeManyInboxMessages(25));
 
       const observedIds = [...MockIntersectionObserver.latest!.observed]
-        .map((el) => (el as HTMLElement).dataset.queueId)
+        .map((el) => el.parentElement?.dataset.queueId)
         .filter(Boolean);
 
       expect(observedIds).toHaveLength(20);

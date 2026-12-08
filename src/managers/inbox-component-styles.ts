@@ -68,7 +68,16 @@ export const INBOX_CSS = `
   flex: 1;
 }
 .gist-inbox-message-row {
+  position: relative;
   transition: background-color 0.15s ease;
+}
+.gist-inbox-seen-marker {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 #gist-inbox-load-more {
   height: 1px;
