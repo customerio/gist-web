@@ -34,10 +34,9 @@ const INBOX_BATCH_SIZE = 20;
 let initialized = false;
 let panelOpen = false;
 let visibleCount = INBOX_BATCH_SIZE;
-let scrollObserver: IntersectionObserver | null = null;
-let listMiddleObserver: IntersectionObserver | null = null;
+// The first also watches the load-more trigger.
+let rowObservers: IntersectionObserver[] = [];
 let renderedStyleKey: string | null = null;
-let renderedRowKeys: string[] = [];
 let shownMessages: InboxMessage[] = [];
 const pendingOpenStateUpdates = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
@@ -160,8 +159,11 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 }
 
-function markOpened(queueId: string): void {
-  if (pendingOpenStateUpdates.has(queueId)) return;
+function markOpened(row: HTMLElement): void {
+  const queueId = row.dataset.queueId;
+  if (!queueId || pendingOpenStateUpdates.has(queueId)) return;
+  // A report queued before the message was marked opened can still arrive.
+  if (shownMessages.find((message) => message.queueId === queueId)?.opened) return;
   pendingOpenStateUpdates.add(queueId);
   void updateInboxMessageOpenState(queueId, true)
     // Already logged. The row stays watched, so scrolling back to it retries.
@@ -171,54 +173,43 @@ function markOpened(queueId: string): void {
     });
 }
 
-function markSeen(row: Element): void {
-  const queueId = (row as HTMLElement).dataset.queueId;
-  if (!queueId) return;
-  // A report queued before the message was marked opened can still arrive.
-  if (shownMessages.find((message) => message.queueId === queueId)?.opened) return;
-  markOpened(queueId);
-}
-
 function startWatchingScroll(container: HTMLElement): void {
   stopWatchingScroll();
-  const observer = new IntersectionObserver(
-    (entries) => {
-      // Reports queued before the panel closed or redrew still arrive after disconnect().
-      if (observer !== scrollObserver) return;
-      for (const entry of entries) {
-        if (entry.target.id === LOAD_MORE_ID) {
-          if (!entry.isIntersecting) continue;
-          observer.unobserve(entry.target);
-          visibleCount += INBOX_BATCH_SIZE;
-          void updateInbox();
-          continue;
-        }
-        // isIntersecting is also true when only a sliver of the row shows.
-        if (entry.intersectionRatio >= 0.5) markSeen(entry.target);
-      }
-    },
-    // No root, so rows past the window edge don't count.
-    { threshold: 0.5 }
-  );
-  const middleObserver = new IntersectionObserver(
-    (entries) => {
-      if (observer !== scrollObserver) return;
-      for (const entry of entries) {
-        if (entry.isIntersecting) markSeen(entry.target);
-      }
-    },
+  rowObservers = [
+    // No root, so rows past the window edge don't count. isIntersecting is also true for a sliver.
+    watchRows({ threshold: 0.5 }, (entry) => entry.intersectionRatio >= 0.5),
     // A row too tall to ever be half on screen counts once it covers the middle of the list.
-    { root: container, rootMargin: '-50% 0px -50% 0px' }
-  );
-  scrollObserver = observer;
-  listMiddleObserver = middleObserver;
+    watchRows(
+      { root: container, rootMargin: '-50% 0px -50% 0px' },
+      (entry) => entry.isIntersecting
+    ),
+  ];
+}
+
+function watchRows(
+  options: IntersectionObserverInit,
+  isSeen: (entry: IntersectionObserverEntry) => boolean
+): IntersectionObserver {
+  const observer = new IntersectionObserver((entries) => {
+    // Reports queued before the panel closed or redrew still arrive after disconnect().
+    if (!rowObservers.includes(observer)) return;
+    for (const entry of entries) {
+      if (entry.target.id === LOAD_MORE_ID) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        visibleCount += INBOX_BATCH_SIZE;
+        void updateInbox();
+      } else if (isSeen(entry)) {
+        markOpened(entry.target as HTMLElement);
+      }
+    }
+  }, options);
+  return observer;
 }
 
 function stopWatchingScroll(): void {
-  scrollObserver?.disconnect();
-  scrollObserver = null;
-  listMiddleObserver?.disconnect();
-  listMiddleObserver = null;
+  rowObservers.forEach((observer) => observer.disconnect());
+  rowObservers = [];
 }
 
 function filterInboxMessages(messages: InboxMessage[]): InboxMessage[] {
@@ -331,31 +322,27 @@ function renderPanel(
 
   // Rows don't show whether a message is opened, so they're kept when only that changes.
   const styleKey = JSON.stringify([pattern, branding?.theme, templates, jistMode]);
-  const rowKeys = messages.map((message) =>
-    JSON.stringify([message.queueId, (message as Record<string, unknown>).type, message.properties])
-  );
   const keepRows =
     wasOpen &&
-    scrollObserver !== null &&
+    rowObservers.length > 0 &&
     styleKey === renderedStyleKey &&
-    renderedRowKeys.length <= rowKeys.length &&
-    renderedRowKeys.every((key, index) => key === rowKeys[index]);
+    shownMessages.length <= messages.length &&
+    shownMessages.every((shown, index) => rowKey(shown) === rowKey(messages[index]));
+  const firstNewRow = keepRows ? shownMessages.length : 0;
 
   const scrollTop = wasOpen ? container.scrollTop : 0;
   if (!keepRows) {
     container.innerHTML = '';
-    renderedRowKeys = [];
     startWatchingScroll(container);
   }
 
   shownMessages = messages;
-  for (let index = renderedRowKeys.length; index < messages.length; index++) {
+  for (let index = firstNewRow; index < messages.length; index++) {
     if (index > 0) container.appendChild(renderDivider(pattern));
     container.appendChild(
       renderRow(messages[index], index, pattern, branding, templates, jistMode)
     );
   }
-  renderedRowKeys = rowKeys;
   renderedStyleKey = styleKey;
 
   placeLoadMoreTrigger(container, hasMore);
@@ -371,6 +358,14 @@ function renderPanel(
   } else {
     panel.classList.add('gist-inbox-panel--open');
   }
+}
+
+function rowKey(message: InboxMessage): string {
+  return JSON.stringify([
+    message.queueId,
+    (message as Record<string, unknown>).type,
+    message.properties,
+  ]);
 }
 
 function renderRow(
@@ -416,7 +411,7 @@ function renderRow(
     if (!actionConfig) return;
 
     // Kept rows can outlive the message they were drawn with, so report the current one.
-    handleInboxAction(shownMessages[index] ?? message, actionConfig);
+    handleInboxAction(shownMessages[index], actionConfig);
   };
 
   if (templates) {
@@ -445,27 +440,25 @@ function renderDivider(pattern: InboxPattern): HTMLElement {
 }
 
 function placeLoadMoreTrigger(container: HTMLElement, hasMore: boolean): void {
+  const [windowObserver] = rowObservers;
   let trigger = document.getElementById(LOAD_MORE_ID);
   if (!hasMore) {
-    if (trigger) scrollObserver?.unobserve(trigger);
+    if (trigger) windowObserver?.unobserve(trigger);
     trigger?.remove();
     return;
   }
   trigger ??= el('div', { id: LOAD_MORE_ID });
   container.appendChild(trigger);
-  scrollObserver?.observe(trigger);
+  windowObserver?.observe(trigger);
 }
 
 function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): void {
   container.querySelectorAll<HTMLElement>('.gist-inbox-message-row').forEach((row, index) => {
-    const queueId = messages[index]?.queueId;
-    if (!queueId) return;
-    for (const observer of [scrollObserver, listMiddleObserver]) {
-      if (messages[index].opened) {
-        observer?.unobserve(row);
-      } else {
-        observer?.observe(row);
-      }
+    const message = messages[index];
+    if (!message.queueId) return;
+    for (const observer of rowObservers) {
+      if (message.opened) observer.unobserve(row);
+      else observer.observe(row);
     }
   });
 }
