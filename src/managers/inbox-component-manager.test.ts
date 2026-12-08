@@ -331,6 +331,23 @@ describe('inbox-component-manager', () => {
       expect(document.getElementById('gist-inbox-badge')?.textContent).toBe('1');
     });
 
+    it('keeps watching a row whose open-state update failed', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [makeInboxMessage({ queueId: 'q1', opened: false })];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+      vi.mocked(updateInboxMessageOpenState).mockRejectedValueOnce(new Error('offline'));
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() => expect(MockIntersectionObserver.latest?.observed.size).toBe(1));
+
+      scrollIntoView('q1');
+      await vi.waitFor(() => expect(updateInboxMessageOpenState).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(MockIntersectionObserver.latest?.observed.size).toBe(1);
+    });
+
     it('stops marking messages opened once the panel is closed', async () => {
       vi.mocked(getBranding).mockReturnValue(makeBranding());
       const messages = [makeInboxMessage({ opened: false })];
@@ -511,6 +528,22 @@ describe('inbox-component-manager', () => {
         action: 'clicked',
         actionConfig: expect.objectContaining({ behavior: 'performAction' }),
       });
+    });
+
+    it('reports a message marked opened after the panel was drawn as opened', async () => {
+      const message = setupPanelWithMessage(makeInboxMessage({ queueId: 'q1', opened: false }));
+      const jistEl = await openPanelAndGetJist();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+
+      await updateInbox([{ ...message, opened: true }]);
+      fireAction(jistEl, 'myAction', { behavior: 'performAction' });
+
+      expect(Gist.events.dispatch).toHaveBeenCalledWith(
+        'inboxMessageAction',
+        expect.objectContaining({ message: expect.objectContaining({ opened: true }) })
+      );
     });
 
     it('ignores action when event data has no valid behavior', async () => {

@@ -36,6 +36,7 @@ let panelOpen = false;
 let visibleCount = INBOX_BATCH_SIZE;
 let scrollObserver: IntersectionObserver | null = null;
 let renderedRowsKey: string | null = null;
+let latestMessages = new Map<string, InboxMessage>();
 const pendingOpenStateUpdates = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
 let systemSchemeHandler: (() => void) | null = null;
@@ -126,6 +127,7 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 
   const inboxMessages = filterInboxMessages(messages);
+  latestMessages = new Map(inboxMessages.map((message) => [message.queueId ?? '', message]));
   if (inboxMessages.length === 0) {
     destroyInbox();
     return;
@@ -157,12 +159,16 @@ export async function updateInbox(messages?: InboxMessage[]): Promise<void> {
   }
 }
 
-function markOpened(queueId: string): void {
+function markOpened(row: Element, queueId: string): void {
   if (pendingOpenStateUpdates.has(queueId)) return;
   pendingOpenStateUpdates.add(queueId);
-  void updateInboxMessageOpenState(queueId, true).finally(() => {
-    pendingOpenStateUpdates.delete(queueId);
-  });
+  void updateInboxMessageOpenState(queueId, true)
+    .then(() => scrollObserver?.unobserve(row))
+    // Already logged. The row stays watched, so scrolling back to it retries.
+    .catch(() => {})
+    .finally(() => {
+      pendingOpenStateUpdates.delete(queueId);
+    });
 }
 
 function stopWatchingScroll(): void {
@@ -304,14 +310,14 @@ function renderPanel(
     (entries) => {
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
-        scrollObserver?.unobserve(entry.target);
         if (entry.target.id === LOAD_MORE_ID) {
+          scrollObserver?.unobserve(entry.target);
           visibleCount += INBOX_BATCH_SIZE;
           void updateInbox();
           continue;
         }
         const queueId = (entry.target as HTMLElement).dataset.queueId;
-        if (queueId) markOpened(queueId);
+        if (queueId) markOpened(entry.target, queueId);
       }
     },
     { root: messagesContainer, threshold: 0.5 }
@@ -356,7 +362,8 @@ function renderPanel(
       const actionConfig = parseActionConfig(event.data);
       if (!actionConfig) return;
 
-      handleInboxAction(message, actionConfig);
+      // Rows aren't redrawn when a message is only marked opened, so use its latest copy.
+      handleInboxAction(latestMessages.get(message.queueId ?? '') ?? message, actionConfig);
     };
 
     if (templates) {
