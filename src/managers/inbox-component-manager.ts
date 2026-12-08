@@ -35,6 +35,7 @@ let initialized = false;
 let panelOpen = false;
 let visibleCount = INBOX_BATCH_SIZE;
 let scrollObserver: IntersectionObserver | null = null;
+let renderedRowsKey: string | null = null;
 const pendingOpenStateUpdates = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
 let systemSchemeHandler: (() => void) | null = null;
@@ -275,7 +276,25 @@ function renderPanel(
     panel.appendChild(container);
   }
 
-  // Rows are rebuilt on every inbox update, such as each message marked opened, so keep the scroll position.
+  const templates = getTemplates() as Record<string, unknown> | null;
+
+  // Rows don't show whether a message is opened, so marking one opened mid-scroll shouldn't redraw them.
+  const rowsKey = JSON.stringify([
+    messages.map((message) => [
+      message.queueId,
+      (message as Record<string, unknown>).type,
+      message.properties,
+    ]),
+    hasMore,
+    pattern,
+    branding?.theme,
+    templates,
+    jistMode,
+  ]);
+  if (wasOpen && rowsKey === renderedRowsKey) return;
+  renderedRowsKey = rowsKey;
+
+  // Redrawing the rows, such as after loading more, would otherwise jump back to the top.
   const scrollTop = wasOpen ? container.scrollTop : 0;
   container.innerHTML = '';
 
@@ -297,8 +316,6 @@ function renderPanel(
     },
     { root: messagesContainer, threshold: 0.5 }
   );
-
-  const templates = getTemplates() as Record<string, unknown> | null;
 
   messages.forEach((message, index) => {
     const row = el('div', { className: 'gist-inbox-message-row' });

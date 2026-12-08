@@ -308,6 +308,29 @@ describe('inbox-component-manager', () => {
       expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
     });
 
+    it('keeps the same rows when a message is only marked opened', async () => {
+      vi.mocked(getBranding).mockReturnValue(makeBranding());
+      const messages = [
+        makeInboxMessage({ messageId: 'm1', queueId: 'q1', opened: false }),
+        makeInboxMessage({ messageId: 'm2', queueId: 'q2', opened: false }),
+      ];
+      vi.mocked(getInboxMessagesFromLocalStore).mockResolvedValue(messages);
+
+      await updateInbox(messages);
+      document.getElementById('gist-inbox-button')!.click();
+      await vi.waitFor(() =>
+        expect(document.querySelector('.gist-inbox-panel--open')).not.toBeNull()
+      );
+      const rowsBefore = [...document.querySelectorAll('.gist-inbox-message-row')];
+
+      await updateInbox([{ ...messages[0], opened: true }, messages[1]]);
+
+      const rowsAfter = [...document.querySelectorAll('.gist-inbox-message-row')];
+      expect(rowsAfter).toHaveLength(2);
+      rowsAfter.forEach((row, i) => expect(row).toBe(rowsBefore[i]));
+      expect(document.getElementById('gist-inbox-badge')?.textContent).toBe('1');
+    });
+
     it('stops marking messages opened once the panel is closed', async () => {
       vi.mocked(getBranding).mockReturnValue(makeBranding());
       const messages = [makeInboxMessage({ opened: false })];
