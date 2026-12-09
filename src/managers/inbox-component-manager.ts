@@ -39,6 +39,8 @@ let scrollObserver: IntersectionObserver | null = null;
 let renderedStyleKey: string | null = null;
 let shownMessages: InboxMessage[] = [];
 const pendingOpenStateUpdates = new Set<string>();
+// Opened messages. One set back to unread counts again only after its row leaves the screen.
+const waitingForExit = new Set<string>();
 let systemSchemeQuery: MediaQueryList | null = null;
 let systemSchemeHandler: (() => void) | null = null;
 
@@ -88,6 +90,7 @@ export function resetInboxComponentState(): void {
   visibleCount = INBOX_BATCH_SIZE;
   stopWatchingScroll();
   pendingOpenStateUpdates.clear();
+  waitingForExit.clear();
   if (systemSchemeQuery && systemSchemeHandler) {
     systemSchemeQuery.removeEventListener('change', systemSchemeHandler);
   }
@@ -187,14 +190,11 @@ function startWatchingScroll(): void {
         continue;
       }
       const row = target.parentElement!;
+      const queueId = row.dataset.queueId!;
       // A report queued before the message was marked opened can still arrive.
-      if (shownMessages.find((message) => message.queueId === row.dataset.queueId)?.opened) {
-        continue;
-      }
-      // A row set back to unread first reports where it already is, which isn't a new view.
-      const rewatched = 'wasOpened' in target.dataset;
-      delete target.dataset.wasOpened;
-      if (entry.isIntersecting && !rewatched) markOpened(row);
+      if (shownMessages.find((message) => message.queueId === queueId)?.opened) continue;
+      if (!entry.isIntersecting) waitingForExit.delete(queueId);
+      else if (!waitingForExit.has(queueId)) markOpened(row);
     }
   });
   scrollObserver = observer;
@@ -278,6 +278,7 @@ function closePanel(): void {
   panelOpen = false;
   visibleCount = INBOX_BATCH_SIZE;
   stopWatchingScroll();
+  waitingForExit.clear();
   document.getElementById(PANEL_ID)?.classList.remove('gist-inbox-panel--open');
 }
 
@@ -453,7 +454,7 @@ function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): vo
     if (!message.queueId || !marker) return;
     if (message.opened) {
       scrollObserver?.unobserve(marker);
-      marker.dataset.wasOpened = '';
+      waitingForExit.add(message.queueId);
     } else {
       scrollObserver?.observe(marker);
     }

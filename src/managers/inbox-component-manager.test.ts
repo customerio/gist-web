@@ -133,11 +133,11 @@ class MockIntersectionObserver {
 
 function scrollTo(
   target: Element | null | undefined,
-  { observer = MockIntersectionObserver.latest! } = {}
+  { observer = MockIntersectionObserver.latest!, isIntersecting = true } = {}
 ) {
   if (!target) return;
   observer['callback'](
-    [{ target, isIntersecting: true } as unknown as IntersectionObserverEntry],
+    [{ target, isIntersecting } as unknown as IntersectionObserverEntry],
     observer as unknown as IntersectionObserver
   );
 }
@@ -413,14 +413,16 @@ describe('inbox-component-manager', () => {
       expect(MockIntersectionObserver.latest!.observed.has(marker)).toBe(false);
     });
 
-    it('waits for a row set back to unread to scroll back into view', async () => {
+    it('waits for a row set back to unread to leave the screen, even across a redraw', async () => {
       const message = makeInboxMessage({ queueId: 'q1', opened: true });
       await openPanelWith([message]);
       await updateInbox([{ ...message, opened: false }]);
-
+      scrollIntoView('q1');
+      await updateInbox([{ ...message, opened: false, properties: { redrawn: true } }]);
       scrollIntoView('q1');
       expect(updateInboxMessageOpenState).not.toHaveBeenCalled();
 
+      scrollTo(firstMarker(), { isIntersecting: false });
       scrollIntoView('q1');
       expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
     });
