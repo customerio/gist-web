@@ -72,6 +72,8 @@ vi.mock('./managers/inbox-message-manager', () => ({
   getInboxMessagesFromLocalStore: vi.fn(() => Promise.resolve([])),
   updateInboxMessageOpenState: vi.fn(() => Promise.resolve()),
   removeInboxMessage: vi.fn(() => Promise.resolve()),
+  publishInboxMessages: vi.fn(() => Promise.resolve()),
+  publishSignedOutInbox: vi.fn(),
 }));
 vi.mock('./managers/inbox-config-manager', () => ({
   isInboxEnabled: vi.fn(() => false),
@@ -127,6 +129,8 @@ import {
   getInboxMessagesFromLocalStore,
   updateInboxMessageOpenState,
   removeInboxMessage,
+  publishInboxMessages,
+  publishSignedOutInbox,
 } from './managers/inbox-message-manager';
 import { isInboxEnabled, initializeInboxFromCache } from './managers/inbox-config-manager';
 import {
@@ -441,6 +445,26 @@ describe('Gist', () => {
       expect(startQueueListener).toHaveBeenCalled();
     });
 
+    it("tells inbox listeners about the new user's inbox when the user changes", async () => {
+      await Gist.setup(baseConfig());
+      vi.mocked(publishInboxMessages).mockClear();
+      vi.mocked(setUserToken).mockReturnValueOnce(true);
+
+      await Gist.setUserToken('token-123');
+
+      expect(publishInboxMessages).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves inbox listeners alone when the user stays the same', async () => {
+      await Gist.setup(baseConfig());
+      vi.mocked(publishInboxMessages).mockClear();
+      vi.mocked(setUserToken).mockReturnValueOnce(false);
+
+      await Gist.setUserToken('token-123');
+
+      expect(publishInboxMessages).not.toHaveBeenCalled();
+    });
+
     it('passes expiryDate when provided', async () => {
       await Gist.setup(baseConfig());
 
@@ -471,6 +495,18 @@ describe('Gist', () => {
       expect(useGuestSession).toHaveBeenCalled();
       expect(stopSSEListener).toHaveBeenCalledWith(true);
       expect(startQueueListener).toHaveBeenCalled();
+    });
+
+    it('closes the realtime connection before telling inbox listeners', async () => {
+      await Gist.setup(baseConfig());
+      vi.mocked(publishSignedOutInbox).mockClear();
+      vi.mocked(stopSSEListener).mockClear();
+
+      await Gist.clearUserToken();
+
+      expect(vi.mocked(stopSSEListener).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(publishSignedOutInbox).mock.invocationCallOrder[0]
+      );
     });
 
     it('does not use guest session when useAnonymousSession is false', async () => {
@@ -515,6 +551,16 @@ describe('Gist', () => {
 
       expect(stopSSEListener).toHaveBeenCalledWith(true);
       expect(startQueueListener).toHaveBeenCalledTimes(1);
+    });
+
+    it("tells inbox listeners about the new person's inbox", async () => {
+      vi.mocked(getUserToken).mockImplementation(() => getUserJwt());
+      await Gist.setup(baseConfig());
+      vi.mocked(publishInboxMessages).mockClear();
+
+      await Gist.setUserJwt('jwt-a');
+
+      expect(publishInboxMessages).toHaveBeenCalledTimes(1);
     });
 
     it('restarts nothing for a JWT that names the user already held', async () => {
