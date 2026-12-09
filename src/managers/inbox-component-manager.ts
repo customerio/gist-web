@@ -462,11 +462,9 @@ function watchUnopenedRows(container: HTMLElement, messages: InboxMessage[]): vo
 }
 
 export function destroyInbox(): void {
+  closePanel();
   document.getElementById(BUTTON_ID)?.remove();
   document.getElementById(PANEL_ID)?.remove();
-  panelOpen = false;
-  visibleCount = INBOX_BATCH_SIZE;
-  stopWatchingScroll();
 }
 
 function isSafeUrl(url: string): boolean {

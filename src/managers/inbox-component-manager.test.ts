@@ -656,6 +656,17 @@ describe('inbox-component-manager', () => {
       expect(document.getElementById('gist-inbox-button')).toBeNull();
       expect(document.getElementById('gist-inbox-panel')).toBeNull();
     });
+
+    it('counts a message set back to unread on the next panel after it', async () => {
+      const message = makeInboxMessage({ queueId: 'q1', opened: true });
+      await openPanelWith([message]);
+      destroyInbox();
+
+      await openPanelWith([{ ...message, opened: false }]);
+      scrollIntoView('q1');
+
+      expect(updateInboxMessageOpenState).toHaveBeenCalledWith('q1', true);
+    });
   });
 
   describe('color scheme integration', () => {
