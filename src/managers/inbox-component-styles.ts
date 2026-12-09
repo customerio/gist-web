@@ -43,7 +43,9 @@ export const INBOX_CSS = `
 #gist-inbox-panel {
   position: fixed;
   width: 400px;
-  max-height: 600px;
+  /* Leaves room for the 96px offset and a 24px margin, so the whole panel stays on screen. */
+  max-height: min(600px, calc(100vh - 120px));
+  max-height: min(600px, calc(100dvh - 120px));
   z-index: 9999;
   overflow: hidden;
   display: flex;
@@ -66,7 +68,19 @@ export const INBOX_CSS = `
   flex: 1;
 }
 .gist-inbox-message-row {
+  position: relative;
   transition: background-color 0.15s ease;
+}
+.gist-inbox-seen-marker {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+}
+#gist-inbox-load-more {
+  height: 1px;
 }
 @media (max-width: 424px) {
   #gist-inbox-panel {
