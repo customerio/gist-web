@@ -44,9 +44,7 @@ export async function renewInboxMessagesLocalStore(): Promise<void> {
 }
 
 function inboxMessagesExpiry(): Date {
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  return expiryDate;
+  return new Date(Date.now() + inboxMessagesLocalStoreCacheInMinutes * 60 * 1000);
 }
 
 export async function getInboxMessagesFromLocalStore(): Promise<InboxMessage[]> {

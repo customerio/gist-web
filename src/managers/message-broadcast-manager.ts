@@ -32,9 +32,7 @@ export async function renewBroadcastsLocalStore(): Promise<void> {
 }
 
 function broadcastsExpiry(): Date {
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + broadcastsExpiryInMinutes);
-  return expiryDate;
+  return new Date(Date.now() + broadcastsExpiryInMinutes * 60 * 1000);
 }
 
 export async function getEligibleBroadcasts(): Promise<GistMessage[]> {

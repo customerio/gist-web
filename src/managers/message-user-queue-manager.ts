@@ -35,9 +35,7 @@ export async function renewQueueLocalStore(): Promise<void> {
 }
 
 function userQueueExpiry(): Date {
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + messagesLocalStoreCacheInMinutes);
-  return expiryDate;
+  return new Date(Date.now() + messagesLocalStoreCacheInMinutes * 60 * 1000);
 }
 
 export async function getMessagesFromLocalStore(): Promise<GistMessage[]> {
