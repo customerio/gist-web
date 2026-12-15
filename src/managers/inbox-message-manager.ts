@@ -1,5 +1,9 @@
 import Gist from '../gist';
-import { getKeyFromLocalStore, setKeyToLocalStore } from '../utilities/local-storage';
+import {
+  getKeyFromLocalStore,
+  renewKeyInLocalStore,
+  setKeyToLocalStore,
+} from '../utilities/local-storage';
 import { getHashedUserToken } from './user-manager';
 import { log } from '../utilities/log';
 import { logUserMessageView } from '../services/log-service';
@@ -27,12 +31,22 @@ export async function updateInboxMessagesLocalStore(messages: InboxMessage[]): P
   const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
   if (!inboxLocalStoreName) return;
 
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-
-  setKeyToLocalStore(inboxLocalStoreName, messages, expiryDate);
+  setKeyToLocalStore(inboxLocalStoreName, messages, inboxMessagesExpiry());
 
   Gist.events.dispatch(messageInboxUpdatedEventName, messages);
+}
+
+export async function renewInboxMessagesLocalStore(): Promise<void> {
+  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
+  if (!inboxLocalStoreName) return;
+
+  renewKeyInLocalStore(inboxLocalStoreName, inboxMessagesExpiry());
+}
+
+function inboxMessagesExpiry(): Date {
+  const expiryDate = new Date();
+  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
+  return expiryDate;
 }
 
 export async function getInboxMessagesFromLocalStore(): Promise<InboxMessage[]> {
@@ -84,9 +98,7 @@ export async function updateInboxMessageOpenState(queueId: string, opened: boole
     return message;
   });
 
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  setKeyToLocalStore(inboxLocalStoreName, updatedMessages, expiryDate);
+  setKeyToLocalStore(inboxLocalStoreName, updatedMessages, inboxMessagesExpiry());
 
   if (updatedMessage) {
     const action = opened ? 'opened' : 'unopened';
@@ -107,9 +119,7 @@ export async function removeInboxMessage(queueId: string): Promise<void> {
   const removedMessage = messages.find((message) => message.queueId === queueId) ?? null;
   const filteredMessages = messages.filter((message) => message.queueId !== queueId);
 
-  const expiryDate = new Date();
-  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  setKeyToLocalStore(inboxLocalStoreName, filteredMessages, expiryDate);
+  setKeyToLocalStore(inboxLocalStoreName, filteredMessages, inboxMessagesExpiry());
 
   if (removedMessage) {
     Gist.events.dispatch(inboxMessageEventName, {

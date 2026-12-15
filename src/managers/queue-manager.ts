@@ -18,18 +18,23 @@ import { positions } from './page-component-manager';
 import { clearKeyFromLocalStore, getKeyFromLocalStore } from '../utilities/local-storage';
 import {
   updateBroadcastsLocalStore,
+  renewBroadcastsLocalStore,
   getEligibleBroadcasts,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
   updateQueueLocalStore,
+  renewQueueLocalStore,
   getMessagesFromLocalStore,
   isMessageLoading,
   setMessageLoading,
   getSavedMessageState,
   isMessageSnoozed,
 } from './message-user-queue-manager';
-import { updateInboxMessagesLocalStore } from './inbox-message-manager';
+import {
+  updateInboxMessagesLocalStore,
+  renewInboxMessagesLocalStore,
+} from './inbox-message-manager';
 import type { InboxMessage } from './inbox-message-manager';
 import { settings } from '../services/settings';
 import { applyDisplaySettings, matchesPageUrl, matchesRouteRule } from '../utilities/message-utils';
@@ -361,6 +366,7 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateInboxMessagesLocalStore(inboxMessages);
           } else if (response.status === 304) {
             log('304 response, using local store.');
+            await renewQueueLocalStores();
           }
           await checkMessageQueue();
         } else {
@@ -373,6 +379,12 @@ async function checkQueueThroughPolling(): Promise<void> {
   } else {
     log(`User token reset, skipping queue check.`);
   }
+}
+
+async function renewQueueLocalStores(): Promise<void> {
+  await renewQueueLocalStore();
+  await renewBroadcastsLocalStore();
+  await renewInboxMessagesLocalStore();
 }
 
 async function setupSSEQueueListener(): Promise<void> {
@@ -438,6 +450,7 @@ async function setupSSEQueueListener(): Promise<void> {
     log('SSE heartbeat received');
     settings.setActiveSSEConnection();
     settings.setUseSSEFlag(true);
+    await renewQueueLocalStores();
   });
 }
 

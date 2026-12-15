@@ -29,6 +29,13 @@ export function getKeyFromLocalStore(key: string): unknown | null {
   return checkKeyForExpiry(key);
 }
 
+export function renewKeyInLocalStore(key: string, expiry: Date): void {
+  const value = getKeyFromLocalStore(key);
+  if (value !== null) {
+    setKeyToLocalStore(key, value, expiry);
+  }
+}
+
 export function clearKeyFromLocalStore(key: string): void {
   getStorage().removeItem(key);
 }

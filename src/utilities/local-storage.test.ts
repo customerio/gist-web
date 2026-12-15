@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   setKeyToLocalStore,
   getKeyFromLocalStore,
+  renewKeyInLocalStore,
   clearKeyFromLocalStore,
   clearExpiredFromLocalStore,
   shouldPersistSession,
@@ -40,6 +41,25 @@ describe('local-storage', () => {
     setKeyToLocalStore('gist.expired-key', 'value', pastDate);
     expect(getKeyFromLocalStore('gist.expired-key')).toBeNull();
     expect(localStorage.getItem('gist.expired-key')).toBeNull();
+  });
+
+  it('renewKeyInLocalStore keeps a live key readable until the new expiry', () => {
+    shouldPersistSession(true);
+    setKeyToLocalStore('gist.renewed', 'value', new Date(Date.now() + 1000));
+    renewKeyInLocalStore('gist.renewed', new Date(Date.now() + 60000));
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(30000);
+    expect(getKeyFromLocalStore('gist.renewed')).toBe('value');
+    vi.useRealTimers();
+  });
+
+  it('renewKeyInLocalStore leaves a missing or expired key absent', () => {
+    shouldPersistSession(true);
+    setKeyToLocalStore('gist.expired-key', 'value', new Date(Date.now() - 1000));
+    renewKeyInLocalStore('gist.expired-key', new Date(Date.now() + 60000));
+    renewKeyInLocalStore('gist.missing-key', new Date(Date.now() + 60000));
+    expect(getKeyFromLocalStore('gist.expired-key')).toBeNull();
+    expect(getKeyFromLocalStore('gist.missing-key')).toBeNull();
   });
 
   it('clearKeyFromLocalStore removes a key', () => {

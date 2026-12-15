@@ -1,5 +1,6 @@
 import {
   getKeyFromLocalStore,
+  renewKeyInLocalStore,
   setKeyToLocalStore,
   clearKeyFromLocalStore,
 } from '../utilities/local-storage';
@@ -23,9 +24,20 @@ export async function updateQueueLocalStore(messages: GistMessage[]): Promise<vo
         (message.properties.gist as { broadcast?: boolean }).broadcast
       )
   );
+  setKeyToLocalStore(userQueueLocalStoreName, nonBroadcasts, userQueueExpiry());
+}
+
+export async function renewQueueLocalStore(): Promise<void> {
+  const userQueueLocalStoreName = await getUserQueueLocalStoreName();
+  if (!userQueueLocalStoreName) return;
+
+  renewKeyInLocalStore(userQueueLocalStoreName, userQueueExpiry());
+}
+
+function userQueueExpiry(): Date {
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + messagesLocalStoreCacheInMinutes);
-  setKeyToLocalStore(userQueueLocalStoreName, nonBroadcasts, expiryDate);
+  return expiryDate;
 }
 
 export async function getMessagesFromLocalStore(): Promise<GistMessage[]> {

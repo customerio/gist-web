@@ -1,5 +1,9 @@
 import { log } from '../utilities/log';
-import { setKeyToLocalStore, getKeyFromLocalStore } from '../utilities/local-storage';
+import {
+  setKeyToLocalStore,
+  getKeyFromLocalStore,
+  renewKeyInLocalStore,
+} from '../utilities/local-storage';
 import { getHashedUserToken } from './user-manager';
 import type { GistMessage } from '../types';
 
@@ -16,11 +20,21 @@ export async function updateBroadcastsLocalStore(messages: GistMessage[]): Promi
   const messageBroadcastLocalStoreName = await getMessageBroadcastLocalStoreName();
   if (!messageBroadcastLocalStoreName) return;
 
+  const messagesWithBroadcast = messages.filter(isMessageBroadcast);
+  setKeyToLocalStore(messageBroadcastLocalStoreName, messagesWithBroadcast, broadcastsExpiry());
+}
+
+export async function renewBroadcastsLocalStore(): Promise<void> {
+  const messageBroadcastLocalStoreName = await getMessageBroadcastLocalStoreName();
+  if (!messageBroadcastLocalStoreName) return;
+
+  renewKeyInLocalStore(messageBroadcastLocalStoreName, broadcastsExpiry());
+}
+
+function broadcastsExpiry(): Date {
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + broadcastsExpiryInMinutes);
-
-  const messagesWithBroadcast = messages.filter(isMessageBroadcast);
-  setKeyToLocalStore(messageBroadcastLocalStoreName, messagesWithBroadcast, expiryDate);
+  return expiryDate;
 }
 
 export async function getEligibleBroadcasts(): Promise<GistMessage[]> {
