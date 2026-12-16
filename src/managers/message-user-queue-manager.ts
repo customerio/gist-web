@@ -29,13 +29,14 @@ export async function updateQueueLocalStore(messages: GistMessage[]): Promise<vo
   setKeyToLocalStore(userQueueLocalStoreName, nonBroadcasts, expiryDate);
 }
 
-export async function extendQueueLocalStore(): Promise<void> {
+// Returns whether there was a stored queue to keep.
+export async function extendQueueLocalStore(): Promise<boolean> {
   const userQueueLocalStoreName = await getUserQueueLocalStoreName();
-  if (!userQueueLocalStoreName) return;
+  if (!userQueueLocalStoreName) return false;
 
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + messagesLocalStoreCacheInMinutes);
-  extendKeyExpiryInLocalStore(userQueueLocalStoreName, expiryDate);
+  return extendKeyExpiryInLocalStore(userQueueLocalStoreName, expiryDate);
 }
 
 export async function getMessagesFromLocalStore(): Promise<GistMessage[]> {

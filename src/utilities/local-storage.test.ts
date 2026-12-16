@@ -108,7 +108,7 @@ describe('local-storage', () => {
     const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
     setKeyToLocalStore('gist.web.message.user.abc123', [{ queueId: 'q1' }], inTenMinutes);
 
-    extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour);
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour)).toBe(true);
 
     const stored = JSON.parse(localStorage.getItem('gist.web.message.user.abc123') ?? '{}');
     expect(new Date(stored.expiry).getTime()).toBe(inAnHour.getTime());
@@ -121,8 +121,8 @@ describe('local-storage', () => {
     const aSecondAgo = new Date(Date.now() - 1000);
     setKeyToLocalStore('gist.web.message.user.abc123', [{ queueId: 'q1' }], aSecondAgo);
 
-    extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour);
-    extendKeyExpiryInLocalStore('gist.web.message.user.never-stored', inAnHour);
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour)).toBe(false);
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.never-stored', inAnHour)).toBe(false);
 
     expect(localStorage.getItem('gist.web.message.user.abc123')).toBeNull();
     expect(localStorage.getItem('gist.web.message.user.never-stored')).toBeNull();

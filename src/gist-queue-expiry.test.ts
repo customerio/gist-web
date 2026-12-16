@@ -304,6 +304,45 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('keeps fetching on the polling schedule when the 304 at connect finds a stored copy missing', async () => {
+    // The inbox copy is gone when the stream connects, as when its key is
+    // deleted, and Gist answers 304 until its read flag lapses.
+    const stream = await setupOnSse(
+      queue(600, true),
+      notModified(600, true),
+      notModified(600, true),
+      queue(600, true)
+    );
+    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+    expect((await storedQueueIds()).inbox).toEqual([]);
+
+    for (let elapsed = 0; elapsed < 21 * MINUTE; elapsed += 30_000) {
+      stream.emit('heartbeat');
+      await advance(30_000);
+    }
+
+    // A fetch every 10 minutes: another 304, then the 200 that refills the inbox.
+    expect(queueCalls()).toHaveLength(4);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('fetches on the polling schedule once a stored copy goes missing under a confirmed stream', async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true), queue(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+
+    for (let elapsed = 0; elapsed < 11 * MINUTE; elapsed += 30_000) {
+      stream.emit('heartbeat');
+      await advance(30_000);
+    }
+
+    expect(queueCalls()).toHaveLength(3);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
   it('closes the stream at its next heartbeat once another tab has signed someone else in, and leaves their stored copy to lapse', async () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));

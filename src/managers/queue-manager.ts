@@ -406,14 +406,15 @@ function confirmStream(stream: EventSource | null): void {
 }
 
 // Gives the stored user queue, broadcasts and inbox another hour while Gist
-// says they are current. A copy that has already lapsed stays empty until the
-// next 200.
-async function extendStoredQueue(): Promise<void> {
-  await Promise.all([
+// says they are current, and returns whether all three were there. A copy that
+// has already lapsed stays empty until the next 200.
+async function extendStoredQueue(): Promise<boolean> {
+  const kept = await Promise.all([
     extendQueueLocalStore(),
     extendBroadcastsLocalStore(),
     extendInboxMessagesLocalStore(),
   ]);
+  return kept.every(Boolean);
 }
 
 async function setupSSEQueueListener(): Promise<void> {
@@ -498,17 +499,16 @@ async function setupSSEQueueListener(): Promise<void> {
     settings.setActiveSSEConnection();
     settings.setUseSSEFlag(true);
     try {
-      if (streamQueueConfirmed) {
-        // While the stream is up, gist-web fetches nothing and Gist pushes the
-        // queue over the stream when it changes, so a heartbeat counts as a 304.
-        // Gist pushes nothing when the queue empties; that waits for the fetch
-        // after the next connect.
-        await extendStoredQueue();
-      } else {
-        // No fetch sent since this stream opened has succeeded: the one at
-        // connect was skipped in a hidden tab, failed, or was dropped while an
-        // older fetch was out. Nothing has caught up on what changed while the
-        // stream was down.
+      // While the stream is up, gist-web fetches nothing and Gist pushes the
+      // queue over the stream when it changes, so on a confirmed stream a
+      // heartbeat counts as a 304. Gist pushes nothing when the queue empties;
+      // that waits for the fetch after the next connect.
+      const renewed = streamQueueConfirmed && (await extendStoredQueue());
+      if (!renewed) {
+        // Either no fetch sent since this stream opened has succeeded (the one
+        // at connect was skipped in a hidden tab, failed, or was dropped while
+        // an older fetch was out), or a stored copy is missing and only a 200
+        // brings it back. Fetch on the polling schedule until one does.
         await checkQueueThroughPolling();
       }
     } catch (e) {

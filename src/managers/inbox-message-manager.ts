@@ -39,13 +39,14 @@ export async function updateInboxMessagesLocalStore(messages: InboxMessage[]): P
   Gist.events.dispatch(messageInboxUpdatedEventName, messages);
 }
 
-export async function extendInboxMessagesLocalStore(): Promise<void> {
+// Returns whether there was a stored inbox to keep.
+export async function extendInboxMessagesLocalStore(): Promise<boolean> {
   const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  if (!inboxLocalStoreName) return;
+  if (!inboxLocalStoreName) return false;
 
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
-  extendKeyExpiryInLocalStore(inboxLocalStoreName, expiryDate);
+  return extendKeyExpiryInLocalStore(inboxLocalStoreName, expiryDate);
 }
 
 export async function getInboxMessagesFromLocalStore(): Promise<InboxMessage[]> {

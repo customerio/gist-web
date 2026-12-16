@@ -27,13 +27,14 @@ export async function updateBroadcastsLocalStore(messages: GistMessage[]): Promi
   setKeyToLocalStore(messageBroadcastLocalStoreName, messagesWithBroadcast, expiryDate);
 }
 
-export async function extendBroadcastsLocalStore(): Promise<void> {
+// Returns whether there were stored broadcasts to keep.
+export async function extendBroadcastsLocalStore(): Promise<boolean> {
   const messageBroadcastLocalStoreName = await getMessageBroadcastLocalStoreName();
-  if (!messageBroadcastLocalStoreName) return;
+  if (!messageBroadcastLocalStoreName) return false;
 
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + broadcastsExpiryInMinutes);
-  extendKeyExpiryInLocalStore(messageBroadcastLocalStoreName, expiryDate);
+  return extendKeyExpiryInLocalStore(messageBroadcastLocalStoreName, expiryDate);
 }
 
 export async function getEligibleBroadcasts(): Promise<GistMessage[]> {
