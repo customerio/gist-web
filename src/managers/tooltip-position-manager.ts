@@ -247,6 +247,8 @@ export interface PositionTooltipOptions {
    * mutation). Not called when the consumer invokes `handle.cleanup()` directly.
    */
   onDetach?: () => void;
+  /** Checked before the tooltip moves to a node that replaced its target. Absent means always follow. */
+  canFollowReplacedTarget?: () => boolean;
 }
 
 /**
@@ -394,9 +396,11 @@ export function positionTooltip(
     }
   }
 
-  // Frameworks re-render by swapping a node for a new one that matches the same
-  // selector, so the tooltip moves to the new node instead of detaching.
+  // Frameworks re-render by swapping a node for a new one matching the same selector.
   function followReplacedTarget(): boolean {
+    if (options?.canFollowReplacedTarget?.() === false) {
+      return false;
+    }
     const replacement = findElement(targetSelector);
     if (!replacement) {
       return false;

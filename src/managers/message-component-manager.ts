@@ -6,7 +6,7 @@ import { embedHTMLTemplate } from '../templates/embed';
 import { messageHTMLTemplate } from '../templates/message';
 import { tooltipHTMLTemplate } from '../templates/tooltip';
 import { positions } from './page-component-manager';
-import { wideOverlayPositions } from '../utilities/message-utils';
+import { matchesRouteRule, wideOverlayPositions } from '../utilities/message-utils';
 import {
   positionTooltip,
   ensureTargetInView,
@@ -518,6 +518,10 @@ export async function showTooltipComponent(message: GistMessage): Promise<boolea
         w.parentNode?.removeChild(w);
       }
     },
+    // After an in-app navigation the selector can match an unrelated element on
+    // a page the route rule excludes.
+    canFollowReplacedTarget: () =>
+      !messageProperties.hasRouteRule || matchesRouteRule(messageProperties.routeRule),
   });
 
   if (handle) {
