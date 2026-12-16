@@ -1,5 +1,9 @@
 import Gist from '../gist';
-import { getKeyFromLocalStore, setKeyToLocalStore } from '../utilities/local-storage';
+import {
+  getKeyFromLocalStore,
+  setKeyToLocalStore,
+  extendKeyExpiryInLocalStore,
+} from '../utilities/local-storage';
 import { getHashedUserToken } from './user-manager';
 import { log } from '../utilities/log';
 import { logUserMessageView } from '../services/log-service';
@@ -33,6 +37,16 @@ export async function updateInboxMessagesLocalStore(messages: InboxMessage[]): P
   setKeyToLocalStore(inboxLocalStoreName, messages, expiryDate);
 
   Gist.events.dispatch(messageInboxUpdatedEventName, messages);
+}
+
+// Returns whether there was a stored inbox to keep.
+export async function extendInboxMessagesLocalStore(): Promise<boolean> {
+  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
+  if (!inboxLocalStoreName) return false;
+
+  const expiryDate = new Date();
+  expiryDate.setMinutes(expiryDate.getMinutes() + inboxMessagesLocalStoreCacheInMinutes);
+  return extendKeyExpiryInLocalStore(inboxLocalStoreName, expiryDate);
 }
 
 export async function getInboxMessagesFromLocalStore(): Promise<InboxMessage[]> {

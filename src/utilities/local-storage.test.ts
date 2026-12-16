@@ -6,6 +6,7 @@ import {
   clearExpiredFromLocalStore,
   shouldPersistSession,
   isSessionBeingPersisted,
+  extendKeyExpiryInLocalStore,
 } from './local-storage';
 
 vi.mock('./log', () => ({ log: vi.fn() }));
@@ -99,5 +100,31 @@ describe('local-storage', () => {
     expect(isSessionBeingPersisted()).toBe(false);
     shouldPersistSession(true);
     expect(isSessionBeingPersisted()).toBe(true);
+  });
+
+  it('extendKeyExpiryInLocalStore gives a stored key a new expiry and keeps its value', () => {
+    shouldPersistSession(true);
+    const inTenMinutes = new Date(Date.now() + 10 * 60 * 1000);
+    const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
+    setKeyToLocalStore('gist.web.message.user.abc123', [{ queueId: 'q1' }], inTenMinutes);
+
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour)).toBe(true);
+
+    const stored = JSON.parse(localStorage.getItem('gist.web.message.user.abc123') ?? '{}');
+    expect(new Date(stored.expiry).getTime()).toBe(inAnHour.getTime());
+    expect(getKeyFromLocalStore('gist.web.message.user.abc123')).toEqual([{ queueId: 'q1' }]);
+  });
+
+  it('extendKeyExpiryInLocalStore leaves an expired or missing key absent', () => {
+    shouldPersistSession(true);
+    const inAnHour = new Date(Date.now() + 60 * 60 * 1000);
+    const aSecondAgo = new Date(Date.now() - 1000);
+    setKeyToLocalStore('gist.web.message.user.abc123', [{ queueId: 'q1' }], aSecondAgo);
+
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.abc123', inAnHour)).toBe(false);
+    expect(extendKeyExpiryInLocalStore('gist.web.message.user.never-stored', inAnHour)).toBe(false);
+
+    expect(localStorage.getItem('gist.web.message.user.abc123')).toBeNull();
+    expect(localStorage.getItem('gist.web.message.user.never-stored')).toBeNull();
   });
 });

@@ -29,6 +29,15 @@ export function getKeyFromLocalStore(key: string): unknown | null {
   return checkKeyForExpiry(key);
 }
 
+// Gives a stored key a new expiry and keeps its value, and returns whether it
+// was there. A key that has expired, or was never stored, stays absent.
+export function extendKeyExpiryInLocalStore(key: string, ttl: Date): boolean {
+  const value = getKeyFromLocalStore(key);
+  if (value === null) return false;
+  setKeyToLocalStore(key, value, ttl);
+  return true;
+}
+
 export function clearKeyFromLocalStore(key: string): void {
   getStorage().removeItem(key);
 }
