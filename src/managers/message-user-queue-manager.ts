@@ -34,6 +34,11 @@ export async function renewQueueLocalStore(): Promise<void> {
   renewKeyInLocalStore(userQueueLocalStoreName, userQueueExpiry());
 }
 
+export async function hasQueueLocalStore(): Promise<boolean> {
+  const userQueueLocalStoreName = await getUserQueueLocalStoreName();
+  return userQueueLocalStoreName !== null && getKeyFromLocalStore(userQueueLocalStoreName) !== null;
+}
+
 function userQueueExpiry(): Date {
   return new Date(Date.now() + messagesLocalStoreCacheInMinutes * 60 * 1000);
 }

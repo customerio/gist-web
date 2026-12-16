@@ -19,12 +19,14 @@ import { clearKeyFromLocalStore, getKeyFromLocalStore } from '../utilities/local
 import {
   updateBroadcastsLocalStore,
   renewBroadcastsLocalStore,
+  hasBroadcastsLocalStore,
   getEligibleBroadcasts,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
   updateQueueLocalStore,
   renewQueueLocalStore,
+  hasQueueLocalStore,
   getMessagesFromLocalStore,
   isMessageLoading,
   setMessageLoading,
@@ -34,6 +36,7 @@ import {
 import {
   updateInboxMessagesLocalStore,
   renewInboxMessagesLocalStore,
+  hasInboxMessagesLocalStore,
 } from './inbox-message-manager';
 import type { InboxMessage } from './inbox-message-manager';
 import { settings } from '../services/settings';
@@ -349,7 +352,11 @@ async function checkQueueThroughPolling(): Promise<void> {
   if (getUserToken()) {
     if (Gist.isDocumentVisible) {
       if (isQueueFetchDue()) {
-        const response = await getUserQueue();
+        let response = await getUserQueue();
+        if (response?.status === 304 && !(await hasQueueLocalStores())) {
+          log('304 response with no local store, fetching the queue in full.');
+          response = await getUserQueue(false);
+        }
         if (response) {
           if (response.status === 200 || response.status === 204) {
             log('200 response, updating local store.');
@@ -379,6 +386,14 @@ async function checkQueueThroughPolling(): Promise<void> {
   } else {
     log(`User token reset, skipping queue check.`);
   }
+}
+
+async function hasQueueLocalStores(): Promise<boolean> {
+  return (
+    (await hasQueueLocalStore()) &&
+    (await hasBroadcastsLocalStore()) &&
+    (await hasInboxMessagesLocalStore())
+  );
 }
 
 async function renewQueueLocalStores(): Promise<void> {

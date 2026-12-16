@@ -43,6 +43,11 @@ export async function renewInboxMessagesLocalStore(): Promise<void> {
   renewKeyInLocalStore(inboxLocalStoreName, inboxMessagesExpiry());
 }
 
+export async function hasInboxMessagesLocalStore(): Promise<boolean> {
+  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
+  return inboxLocalStoreName !== null && getKeyFromLocalStore(inboxLocalStoreName) !== null;
+}
+
 function inboxMessagesExpiry(): Date {
   return new Date(Date.now() + inboxMessagesLocalStoreCacheInMinutes * 60 * 1000);
 }

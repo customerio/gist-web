@@ -31,6 +31,14 @@ export async function renewBroadcastsLocalStore(): Promise<void> {
   renewKeyInLocalStore(messageBroadcastLocalStoreName, broadcastsExpiry());
 }
 
+export async function hasBroadcastsLocalStore(): Promise<boolean> {
+  const messageBroadcastLocalStoreName = await getMessageBroadcastLocalStoreName();
+  return (
+    messageBroadcastLocalStoreName !== null &&
+    getKeyFromLocalStore(messageBroadcastLocalStoreName) !== null
+  );
+}
+
 function broadcastsExpiry(): Date {
   return new Date(Date.now() + broadcastsExpiryInMinutes * 60 * 1000);
 }
