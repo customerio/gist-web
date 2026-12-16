@@ -84,7 +84,7 @@ interface GistEventData {
 }
 
 const defaultSnoozeDurationInMinutes = 60;
-const PREVIEW_TARGET_WAIT_MS = 10000;
+const PREVIEW_TARGET_RECHECK_MS = 10000;
 const pendingPreviewTargetWaits = new Set<string>();
 
 const dismissingInstanceIds = new Set<string>();
@@ -299,20 +299,33 @@ function resetEmbedState(message: GistMessage): void {
   }
 }
 
+function tooltipTargetSelector(message: GistMessage): string | undefined {
+  return (
+    (message.properties?.gist?.elementId as string | undefined) || message.elementId || undefined
+  );
+}
+
 // A real session retries a missing target through the queue. A live preview
 // keeps the message loaded for the preview bar, so nothing retries it and the
-// tooltip has to wait for its target here.
+// tooltip waits for its target here, for as long as the message still wants it.
 function showPreviewTooltipWhenTargetRenders(instanceId: string, targetSelector: string): void {
   const waitKey = `${instanceId}:${targetSelector}`;
   if (pendingPreviewTargetWaits.has(waitKey)) return;
   pendingPreviewTargetWaits.add(waitKey);
 
-  void waitForElement(targetSelector, PREVIEW_TARGET_WAIT_MS).then(async (target) => {
+  void waitForElement(targetSelector, PREVIEW_TARGET_RECHECK_MS).then(async (target) => {
     pendingPreviewTargetWaits.delete(waitKey);
-    if (!target) return;
     const message = fetchMessageByInstanceId(instanceId);
-    if (message && getCurrentDisplayType(message) === 'tooltip') {
+    const stillWantsTarget =
+      message &&
+      getCurrentDisplayType(message) === 'tooltip' &&
+      tooltipTargetSelector(message) === targetSelector;
+    if (!message || !stillWantsTarget) return;
+
+    if (target) {
       await showTooltipComponent(message);
+    } else {
+      showPreviewTooltipWhenTargetRenders(instanceId, targetSelector);
     }
   });
 }
@@ -542,10 +555,7 @@ async function handleGistEvents(e: MessageEvent): Promise<void> {
           const displayType = getCurrentDisplayType(currentMessage);
 
           if (displayType === 'tooltip') {
-            const targetSelector =
-              (currentMessage.properties?.gist?.elementId as string | undefined) ||
-              currentMessage.elementId ||
-              undefined;
+            const targetSelector = tooltipTargetSelector(currentMessage);
             const targetFound = !!targetSelector && !!findElement(targetSelector);
             if (!targetFound) {
               const isLivePreview =

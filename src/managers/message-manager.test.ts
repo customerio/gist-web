@@ -1576,6 +1576,24 @@ describe('message-manager', () => {
           expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
         });
 
+        it('keeps waiting for the target for as long as the message stays loaded', async () => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          try {
+            const { message, mocks, dispatchRouteLoaded } =
+              await loadPreviewTooltipWithMissingTarget();
+            await dispatchRouteLoaded();
+
+            await vi.advanceTimersByTimeAsync(25_000);
+            expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+
+            addTargetElement('#late-target');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+          } finally {
+            vi.useRealTimers();
+          }
+        });
+
         it('places the tooltip once when the display changes while the target is still missing', async () => {
           const { message, mocks, dispatchRouteLoaded } =
             await loadPreviewTooltipWithMissingTarget();
