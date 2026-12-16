@@ -204,8 +204,10 @@ export default class Gist {
     // Before the first await, so this never drops a JWT the app sets right after it.
     if (setUserToken(userToken, expiryDate)) {
       applyUserTokenChange();
+      // Only a change of user restarts the stream. Data Pipelines JS sets the
+      // same user on every page load and identify, and that keeps the stream.
+      stopSSEListener(true);
     }
-    stopSSEListener(true);
     await startQueueListener();
   }
 

@@ -21,6 +21,7 @@ const BROADCAST = {
   priority: 2,
   properties: { gist: { broadcast: { frequency: { count: 0, delay: 0 } } } },
 };
+const NEW_MESSAGE = { ...MESSAGE, messageId: 'message-2', queueId: 'queue-2' };
 const NEW_BROADCAST = { ...BROADCAST, messageId: 'broadcast-2', queueId: 'broadcast-queue-2' };
 const INBOX_MESSAGE = { messageId: 'inbox-1', queueId: 'inbox-queue-1', opened: false };
 
@@ -318,10 +319,14 @@ describe('the stored queue, end to end', () => {
     );
     expect((await storedQueueIds()).inbox).toEqual(['inbox-queue-1']);
     stream.emit('heartbeat');
-    await advance(2 * MINUTE);
+    await advance(30_000);
 
+    // The heartbeat neither deletes nor renews their inbox, which lapses on time.
     expect(stream.closed).toBe(true);
+    expect((await storedQueueIds()).inbox).toEqual(['inbox-queue-1']);
+    await advance(90_000);
     expect(await storedQueueIds()).toEqual(NOTHING);
+    expect(queueCalls()).toHaveLength(2);
   });
 
   it.each([
@@ -351,14 +356,18 @@ describe('the stored queue, end to end', () => {
     await advance(100);
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
 
-    stream.emit('messages', JSON.stringify([MESSAGE, NEW_BROADCAST]));
+    stream.emit('messages', JSON.stringify([NEW_MESSAGE, NEW_BROADCAST]));
     // Someone else signs in before the push's stores have hashed their keys.
     setKeyToLocalStore('gist.web.userToken', 'user-2');
     await advance(100);
     expect(await storedQueueIds()).toEqual(NOTHING);
 
     setKeyToLocalStore('gist.web.userToken', 'user-1');
-    expect(await storedQueueIds()).toEqual({ ...EVERYTHING, broadcasts: ['broadcast-queue-2'] });
+    expect(await storedQueueIds()).toEqual({
+      inApp: ['queue-2'],
+      broadcasts: ['broadcast-queue-2'],
+      inbox: ['inbox-queue-1'],
+    });
   });
 
   it('closes the stream when it connects after another tab has signed someone else in, without fetching', async () => {
@@ -369,6 +378,33 @@ describe('the stored queue, end to end', () => {
 
     expect(stream.closed).toBe(true);
     expect(queueCalls()).toHaveLength(1);
+  });
+
+  it("fetches the new user's queue on the next tick when the site switches users", async () => {
+    // user-1's 200 schedules the next fetch 10 minutes out.
+    queueAnswers.push(queue(600), queue(600));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+
+    await Gist.setUserToken('user-2');
+    await advance(1_100);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('keeps the stream when the site identifies the same user again', async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    // Data Pipelines JS identifies the visitor again on the next page load.
+    await Gist.setUserToken('user-1');
+    await advance(5_000);
+
+    expect(stream.closed).toBe(false);
+    expect(FakeEventSource.opened).toHaveLength(1);
+    expect(queueCalls()).toHaveLength(2);
   });
 
   it("leaves another tab's stream alone when it closes for a change of user", async () => {

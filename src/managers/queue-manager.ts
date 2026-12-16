@@ -329,7 +329,8 @@ export async function pullMessagesFromQueue(): Promise<void> {
 }
 
 // Every tab shares the polling schedule through local storage. The pause after a
-// rejected JWT, and the fetch setUserJwt asks for, belong to this tab alone.
+// rejected JWT, and the fetch setUserJwt or a change of user asks for, belong to
+// this tab alone.
 function isQueueFetchDue(): boolean {
   if (isQueuePausedByUserJwtRejection()) {
     log('Queue fetches paused until a new user JWT or a change of user.');
