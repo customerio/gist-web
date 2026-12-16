@@ -18,18 +18,23 @@ import { positions } from './page-component-manager';
 import { clearKeyFromLocalStore, getKeyFromLocalStore } from '../utilities/local-storage';
 import {
   updateBroadcastsLocalStore,
+  extendBroadcastsLocalStore,
   getEligibleBroadcasts,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
   updateQueueLocalStore,
+  extendQueueLocalStore,
   getMessagesFromLocalStore,
   isMessageLoading,
   setMessageLoading,
   getSavedMessageState,
   isMessageSnoozed,
 } from './message-user-queue-manager';
-import { updateInboxMessagesLocalStore } from './inbox-message-manager';
+import {
+  updateInboxMessagesLocalStore,
+  extendInboxMessagesLocalStore,
+} from './inbox-message-manager';
 import type { InboxMessage } from './inbox-message-manager';
 import { settings } from '../services/settings';
 import { applyDisplaySettings, matchesPageUrl, matchesRouteRule } from '../utilities/message-utils';
@@ -361,6 +366,14 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateInboxMessagesLocalStore(inboxMessages);
           } else if (response.status === 304) {
             log('304 response, using local store.');
+            // Gist answers 304 while the queue it last sent this browser is
+            // unchanged, so each 304 gives the stored copy another hour. A copy
+            // that has already lapsed stays empty until the next 200.
+            await Promise.all([
+              extendQueueLocalStore(),
+              extendBroadcastsLocalStore(),
+              extendInboxMessagesLocalStore(),
+            ]);
           }
           await checkMessageQueue();
         } else {
