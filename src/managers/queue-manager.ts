@@ -354,6 +354,9 @@ async function checkQueueThroughPolling(): Promise<void> {
   if (getUserToken()) {
     if (Gist.isDocumentVisible) {
       if (isQueueFetchDue()) {
+        // An answer to a fetch sent before the current stream opened says
+        // nothing about what changed after it, so it doesn't confirm the stream.
+        const stream = sseSource;
         const response = await getUserQueue();
         if (response) {
           if (response.status === 200 || response.status === 204) {
@@ -369,12 +372,12 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateQueueLocalStore(inAppMessages);
             updateBroadcastsLocalStore(inAppMessages);
             updateInboxMessagesLocalStore(inboxMessages);
-            streamQueueConfirmed = true;
+            if (sseSource === stream) streamQueueConfirmed = true;
           } else if (response.status === 304) {
             log('304 response, using local store.');
             // Gist answers 304 while the queue it last sent this browser is unchanged.
             await extendStoredQueue();
-            streamQueueConfirmed = true;
+            if (sseSource === stream) streamQueueConfirmed = true;
           }
           await checkMessageQueue();
         } else {
@@ -416,12 +419,14 @@ async function setupSSEQueueListener(): Promise<void> {
 
   // The stream belongs to the user it was opened for. Once the user changes,
   // here or in another tab, it closes, so it never stores its pushes for the
-  // new user or renews the new user's stored queue.
+  // new user or renews the new user's stored queue. It gives up the shared
+  // stream only if this tab holds it: another tab may already hold it for the
+  // new user.
   const streamUserToken = getUserToken();
   const closeIfUserChanged = (): boolean => {
     if (getUserToken() === streamUserToken) return false;
     log('User changed since the SSE stream opened, closing it.');
-    stopSSEListener(true);
+    stopSSEListener(settings.isSSEConnectionManagedBySDK());
     return true;
   };
 
@@ -449,8 +454,8 @@ async function setupSSEQueueListener(): Promise<void> {
     try {
       const messages = JSON.parse(event.data);
       log('SSE message received');
-      await updateQueueLocalStore(messages);
-      await updateBroadcastsLocalStore(messages);
+      // Both stores take their key in this task, for the user checked above.
+      await Promise.all([updateQueueLocalStore(messages), updateBroadcastsLocalStore(messages)]);
       await checkMessageQueue();
     } catch (e) {
       log(`Failed to parse SSE message: ${e}`);

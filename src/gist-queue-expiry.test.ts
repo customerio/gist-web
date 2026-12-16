@@ -30,9 +30,16 @@ const EVERYTHING = {
 };
 const NOTHING = { inApp: [], broadcasts: [], inbox: [] };
 
+// How Gist answers a queue fetch, and after how many milliseconds (50 if unset).
+type Answer = (() => Response) & { latencyMs?: number };
+
 let Gist: typeof GistClass;
 let fetchMock: ReturnType<typeof vi.fn<(url: string) => Promise<Response>>>;
-let queueAnswers: (() => Response)[];
+let queueAnswers: Answer[];
+
+function slow(answer: () => Response, latencyMs: number): Answer {
+  return Object.assign(() => answer(), { latencyMs });
+}
 
 function pollingHeaders(intervalSeconds: number, useSse: boolean): Record<string, string> {
   return {
@@ -94,7 +101,7 @@ async function advance(ms: number): Promise<void> {
 
 // Sets gist-web up with Gist asking for SSE, and returns the stream it opens on
 // the next tick. Gist answers the queue fetches with `answers`, in order.
-async function setupOnSse(...answers: (() => Response)[]): Promise<FakeEventSource> {
+async function setupOnSse(...answers: Answer[]): Promise<FakeEventSource> {
   vi.stubGlobal('EventSource', FakeEventSource);
   FakeEventSource.opened = [];
   queueAnswers.push(...answers);
@@ -103,10 +110,22 @@ async function setupOnSse(...answers: (() => Response)[]): Promise<FakeEventSour
   return FakeEventSource.opened[0];
 }
 
-// What setUserToken in another tab leaves in storage.
+// The user token another tab stores when it signs someone else in.
 async function signInElsewhere(userToken: string): Promise<void> {
   const { setKeyToLocalStore } = await import('./utilities/local-storage');
   setKeyToLocalStore('gist.web.userToken', userToken);
+}
+
+// What another tab's open stream leaves in storage.
+async function streamOpenElsewhere(): Promise<void> {
+  const { setKeyToLocalStore } = await import('./utilities/local-storage');
+  setKeyToLocalStore('gist.web.activeSSEConnection', 'other-tab', new Date(Date.now() + 35_000));
+  setKeyToLocalStore('gist.web.userQueueUseSSE', true, new Date(Date.now() + 60_000));
+}
+
+async function storedValue(key: string): Promise<unknown> {
+  const { getKeyFromLocalStore } = await import('./utilities/local-storage');
+  return getKeyFromLocalStore(key);
 }
 
 // The user queue, broadcasts and inbox gist-web holds for the visitor, read the
@@ -137,8 +156,10 @@ describe('the stored queue, end to end', () => {
       if (!url.includes(QUEUE_PATH)) {
         return Promise.resolve(new Response('{}', { status: 200, headers: JSON_TYPE }));
       }
-      const next = queueAnswers.shift() ?? notModified(600);
-      return new Promise<Response>((resolve) => setTimeout(() => resolve(next()), 50));
+      const next: Answer = queueAnswers.shift() ?? notModified(600);
+      return new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(next()), next.latencyMs ?? 50)
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
     Gist = (await import('./gist')).default;
@@ -203,29 +224,112 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual({ ...EVERYTHING, inbox: [] });
   });
 
-  it('closes the stream on a heartbeat once another tab has signed someone else in', async () => {
+  it("doesn't count a fetch sent before the stream opened as the stream's catch-up", async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    FakeEventSource.opened = [];
+    // The first fetch is still out when another tab's heartbeat turns SSE on,
+    // and this tab opens a stream before the answer lands.
+    queueAnswers.push(slow(queue(600, true), 1_500));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(500);
+    const { setKeyToLocalStore } = await import('./utilities/local-storage');
+    setKeyToLocalStore('gist.web.userQueueUseSSE', true, new Date(Date.now() + 60_000));
+    await advance(1_100);
+    const [stream] = FakeEventSource.opened;
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+
+    // The stream connects in a hidden tab, so its own fetch is skipped, and its
+    // heartbeats leave the copy to lapse.
+    Gist.isDocumentVisible = false;
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    for (let elapsed = 0; elapsed < 65 * MINUTE; elapsed += 30_000) {
+      stream.emit('heartbeat');
+      await advance(30_000);
+    }
+    expect(queueCalls()).toHaveLength(1);
+    expect(await storedQueueIds()).toEqual(NOTHING);
+
+    Gist.isDocumentVisible = true;
+    queueAnswers.push(queue(600, true));
+    stream.emit('heartbeat');
+    await advance(100);
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('renews on heartbeats with no further fetch once a 200 at connect confirms the stream', async () => {
+    const stream = await setupOnSse(queue(600, true), queue(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    // Past the 10 minutes the 200 scheduled the next fetch for.
+    for (let elapsed = 0; elapsed < 15 * MINUTE; elapsed += 30_000) {
+      stream.emit('heartbeat');
+      await advance(30_000);
+    }
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it.each([
+    ['heartbeat', '{}'],
+    ['messages', JSON.stringify([MESSAGE])],
+    ['inbox_messages', JSON.stringify([INBOX_MESSAGE])],
+  ])(
+    'closes the stream at its next %s event once another tab has signed someone else in, and stores nothing for them',
+    async (type, data) => {
+      const stream = await setupOnSse(queue(600, true), notModified(600, true));
+      stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+      await advance(100);
+
+      await signInElsewhere('user-2');
+      stream.emit(type, data);
+      await advance(100);
+
+      expect(stream.closed).toBe(true);
+      expect(await storedQueueIds()).toEqual(NOTHING);
+    }
+  );
+
+  it('stores a push for the user it was checked for, when the user changes while it is being stored', async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+    const { setKeyToLocalStore } = await import('./utilities/local-storage');
+
+    stream.emit('messages', JSON.stringify([MESSAGE, BROADCAST]));
+    // Someone else signs in before the push's stores have hashed their keys.
+    setKeyToLocalStore('gist.web.userToken', 'user-2');
+    await advance(100);
+
+    expect(await storedQueueIds()).toEqual(NOTHING);
+  });
+
+  it('closes the stream when it connects after another tab has signed someone else in, without fetching', async () => {
+    const stream = await setupOnSse(queue(600, true));
+    await signInElsewhere('user-2');
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    expect(stream.closed).toBe(true);
+    expect(queueCalls()).toHaveLength(1);
+  });
+
+  it("leaves another tab's stream alone when it closes for a change of user", async () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
 
+    // Another tab signs someone else in and opens a stream for them.
     await signInElsewhere('user-2');
+    await streamOpenElsewhere();
     stream.emit('heartbeat');
     await advance(100);
 
     expect(stream.closed).toBe(true);
-  });
-
-  it("closes the stream on a push once another tab has signed someone else in, and doesn't store it for them", async () => {
-    const stream = await setupOnSse(queue(600, true), notModified(600, true));
-    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
-    await advance(100);
-
-    await signInElsewhere('user-2');
-    stream.emit('messages', JSON.stringify([MESSAGE]));
-    await advance(100);
-
-    expect(stream.closed).toBe(true);
-    expect(await storedQueueIds()).toEqual(NOTHING);
+    expect(await storedValue('gist.web.activeSSEConnection')).toBe('other-tab');
+    expect(await storedValue('gist.web.userQueueUseSSE')).toBe(true);
   });
 
   it('leaves a copy that lapsed before a 304 empty until the next 200', async () => {
