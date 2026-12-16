@@ -49,10 +49,9 @@ const poll = (promiseFn: () => Promise<unknown>, time: number): Promise<unknown>
 
 let pollingSetup = false;
 let sseSource: EventSource | null = null;
-// Whether a fetch has answered 200, 204 or 304 since the current stream
-// opened. Gist doesn't push what changed while a stream was down, so until the
-// fetch at connect succeeds, heartbeats retry it and leave the stored queue
-// alone.
+// Whether a fetch sent since the current stream opened has answered 200, 204
+// or 304. Gist doesn't push what changed while a stream was down, so until such
+// a fetch succeeds, heartbeats retry it and leave the stored queue alone.
 let streamQueueConfirmed = false;
 
 const CONTINUATION_ANCHOR_WAIT_MS = 10000;
@@ -372,12 +371,12 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateQueueLocalStore(inAppMessages);
             updateBroadcastsLocalStore(inAppMessages);
             updateInboxMessagesLocalStore(inboxMessages);
-            if (sseSource === stream) streamQueueConfirmed = true;
+            confirmStream(stream);
           } else if (response.status === 304) {
             log('304 response, using local store.');
             // Gist answers 304 while the queue it last sent this browser is unchanged.
             await extendStoredQueue();
-            if (sseSource === stream) streamQueueConfirmed = true;
+            confirmStream(stream);
           }
           await checkMessageQueue();
         } else {
@@ -389,6 +388,19 @@ async function checkQueueThroughPolling(): Promise<void> {
     }
   } else {
     log(`User token reset, skipping queue check.`);
+  }
+}
+
+// A successful fetch sent while `stream` was the open stream confirms it. An
+// answer to a fetch sent before the current stream opened confirms nothing,
+// and it has just scheduled the next fetch a polling interval out, which would
+// hold back the current stream's catch-up fetch; clearing that schedule lets
+// the next heartbeat fetch.
+function confirmStream(stream: EventSource | null): void {
+  if (sseSource === stream) {
+    streamQueueConfirmed = true;
+  } else if (sseSource !== null) {
+    clearKeyFromLocalStore(userQueueNextPullCheckLocalStoreName);
   }
 }
 
@@ -492,8 +504,10 @@ async function setupSSEQueueListener(): Promise<void> {
         // after the next connect.
         await extendStoredQueue();
       } else {
-        // The fetch at connect was skipped in a hidden tab, or failed, so
-        // nothing has caught up on what changed while the stream was down.
+        // No fetch sent since this stream opened has succeeded: the one at
+        // connect was skipped in a hidden tab, failed, or was dropped while an
+        // older fetch was out. Nothing has caught up on what changed while the
+        // stream was down.
         await checkQueueThroughPolling();
       }
     } catch (e) {

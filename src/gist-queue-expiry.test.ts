@@ -21,6 +21,7 @@ const BROADCAST = {
   priority: 2,
   properties: { gist: { broadcast: { frequency: { count: 0, delay: 0 } } } },
 };
+const NEW_BROADCAST = { ...BROADCAST, messageId: 'broadcast-2', queueId: 'broadcast-queue-2' };
 const INBOX_MESSAGE = { messageId: 'inbox-1', queueId: 'inbox-queue-1', opened: false };
 
 const EVERYTHING = {
@@ -128,6 +129,11 @@ async function storedValue(key: string): Promise<unknown> {
   return getKeyFromLocalStore(key);
 }
 
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 // The user queue, broadcasts and inbox gist-web holds for the visitor, read the
 // way the queue loop and getInboxMessages() read them.
 async function storedQueueIds(): Promise<Record<'inApp' | 'broadcasts' | 'inbox', string[]>> {
@@ -227,8 +233,9 @@ describe('the stored queue, end to end', () => {
   it("doesn't count a fetch sent before the stream opened as the stream's catch-up", async () => {
     vi.stubGlobal('EventSource', FakeEventSource);
     FakeEventSource.opened = [];
-    // The first fetch is still out when another tab's heartbeat turns SSE on,
-    // and this tab opens a stream before the answer lands.
+    // The first fetch is still out when another tab's answer, carrying
+    // x-cio-use-sse: True, turns SSE on, and this tab opens a stream before its
+    // own answer lands.
     queueAnswers.push(slow(queue(600, true), 1_500));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
     await advance(500);
@@ -257,13 +264,37 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('catches up on the next heartbeat when the stream connects while an older fetch is still out', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    FakeEventSource.opened = [];
+    queueAnswers.push(slow(queue(600, true), 1_500), notModified(600, true));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(500);
+    const { setKeyToLocalStore } = await import('./utilities/local-storage');
+    setKeyToLocalStore('gist.web.userQueueUseSSE', true, new Date(Date.now() + 60_000));
+    await advance(600);
+    // The stream connects while the first fetch is still out, so its own fetch
+    // is dropped, and the first answer then schedules the next fetch 10 minutes out.
+    const [stream] = FakeEventSource.opened;
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(500);
+    expect(queueCalls()).toHaveLength(1);
+
+    stream.emit('heartbeat');
+    await advance(100);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
   it('renews on heartbeats with no further fetch once a 200 at connect confirms the stream', async () => {
     const stream = await setupOnSse(queue(600, true), queue(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
 
-    // Past the 10 minutes the 200 scheduled the next fetch for.
-    for (let elapsed = 0; elapsed < 15 * MINUTE; elapsed += 30_000) {
+    // Past the 10 minutes the 200 scheduled the next fetch for, and past the
+    // hour its copy would last without renewal.
+    for (let elapsed = 0; elapsed < 65 * MINUTE; elapsed += 30_000) {
       stream.emit('heartbeat');
       await advance(30_000);
     }
@@ -272,12 +303,32 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('closes the stream at its next heartbeat once another tab has signed someone else in, and leaves their stored copy to lapse', async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    // Another tab signs user-2 in and stores their inbox, which lapses in a minute.
+    await signInElsewhere('user-2');
+    const { setKeyToLocalStore } = await import('./utilities/local-storage');
+    setKeyToLocalStore(
+      `gist.web.inbox.messages.${await sha256Hex('user-2')}`,
+      [INBOX_MESSAGE],
+      new Date(Date.now() + MINUTE)
+    );
+    expect((await storedQueueIds()).inbox).toEqual(['inbox-queue-1']);
+    stream.emit('heartbeat');
+    await advance(2 * MINUTE);
+
+    expect(stream.closed).toBe(true);
+    expect(await storedQueueIds()).toEqual(NOTHING);
+  });
+
   it.each([
-    ['heartbeat', '{}'],
     ['messages', JSON.stringify([MESSAGE])],
     ['inbox_messages', JSON.stringify([INBOX_MESSAGE])],
   ])(
-    'closes the stream at its next %s event once another tab has signed someone else in, and stores nothing for them',
+    'closes the stream at its next %s push once another tab has signed someone else in, and stores nothing for them',
     async (type, data) => {
       const stream = await setupOnSse(queue(600, true), notModified(600, true));
       stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
@@ -288,6 +339,8 @@ describe('the stored queue, end to end', () => {
       await advance(100);
 
       expect(stream.closed).toBe(true);
+      // This tab held the shared stream, so it gives it up for the new user's.
+      expect(await storedValue('gist.web.activeSSEConnection')).toBeNull();
       expect(await storedQueueIds()).toEqual(NOTHING);
     }
   );
@@ -298,12 +351,14 @@ describe('the stored queue, end to end', () => {
     await advance(100);
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
 
-    stream.emit('messages', JSON.stringify([MESSAGE, BROADCAST]));
+    stream.emit('messages', JSON.stringify([MESSAGE, NEW_BROADCAST]));
     // Someone else signs in before the push's stores have hashed their keys.
     setKeyToLocalStore('gist.web.userToken', 'user-2');
     await advance(100);
-
     expect(await storedQueueIds()).toEqual(NOTHING);
+
+    setKeyToLocalStore('gist.web.userToken', 'user-1');
+    expect(await storedQueueIds()).toEqual({ ...EVERYTHING, broadcasts: ['broadcast-queue-2'] });
   });
 
   it('closes the stream when it connects after another tab has signed someone else in, without fetching', async () => {
