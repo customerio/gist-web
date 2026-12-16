@@ -118,6 +118,30 @@ describe('queue local stores while the server reports no change', () => {
     expect(localStorage.length).toBe(0);
   });
 
+  it('fetches the queue in full after a 304 when no messages were stored', async () => {
+    vi.mocked(getUserQueue).mockImplementation(async (hasLocalCopy = true) =>
+      hasLocalCopy
+        ? ({ status: 304 } as never)
+        : ({
+            status: 200,
+            data: { inAppMessages: [userMessage, broadcast], inboxMessages: [inboxMessage] },
+          } as never)
+    );
+
+    await pullMessagesFromQueue();
+
+    await expectStoredQueueResponse();
+  });
+
+  it('makes no second request after a 304 when the messages are stored', async () => {
+    await storeQueueResponse();
+    vi.mocked(getUserQueue).mockResolvedValue({ status: 304 } as never);
+
+    await pullMessagesFromQueue();
+
+    expect(getUserQueue).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the stored messages past their original expiry after an SSE heartbeat', async () => {
     const listeners = new Map<string, () => Promise<void>>();
     vi.stubGlobal(

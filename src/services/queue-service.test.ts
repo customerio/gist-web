@@ -110,6 +110,17 @@ describe('queue-service', () => {
     );
   });
 
+  it('getUserQueue() asks for the queue in full when there is no local copy', async () => {
+    mockPost.mockResolvedValue({ status: 200, data: {}, headers: {} });
+
+    await getUserQueue();
+    await getUserQueue(false);
+
+    const paths = mockPost.mock.calls.map(([path]) => path as string);
+    expect(paths[0]).toMatch(/^\/api\/v4\/users\?sessionId=[^&]+$/);
+    expect(paths[1]).toMatch(/^\/api\/v4\/users\?sessionId=[^&]+&hasLocalCopy=false$/);
+  });
+
   it('getUserQueue() returns error.response when POST fails', async () => {
     const errorResponse = { status: 500, data: 'Server error', headers: {} };
     mockPost.mockRejectedValue({ response: errorResponse });

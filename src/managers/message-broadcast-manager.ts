@@ -24,11 +24,11 @@ export async function updateBroadcastsLocalStore(messages: GistMessage[]): Promi
   setKeyToLocalStore(messageBroadcastLocalStoreName, messagesWithBroadcast, broadcastsExpiry());
 }
 
-export async function renewBroadcastsLocalStore(): Promise<void> {
+export async function renewBroadcastsLocalStore(): Promise<boolean> {
   const messageBroadcastLocalStoreName = await getMessageBroadcastLocalStoreName();
-  if (!messageBroadcastLocalStoreName) return;
+  if (!messageBroadcastLocalStoreName) return false;
 
-  renewKeyInLocalStore(messageBroadcastLocalStoreName, broadcastsExpiry());
+  return renewKeyInLocalStore(messageBroadcastLocalStoreName, broadcastsExpiry());
 }
 
 function broadcastsExpiry(): Date {

@@ -35,7 +35,9 @@ let checkInProgress = false;
 export const userQueueNextPullCheckLocalStoreName = 'gist.web.userQueueNextPullCheck';
 export const sessionIdLocalStoreName = 'gist.web.sessionId';
 
-export async function getUserQueue(): Promise<NetworkResponse | undefined> {
+// Gist answers 304 once it has sent this browser the queue. hasLocalCopy: false asks
+// for the queue in full, since a 304 would leave nothing to show.
+export async function getUserQueue(hasLocalCopy = true): Promise<NetworkResponse | undefined> {
   if (checkInProgress) return;
   checkInProgress = true;
 
@@ -47,8 +49,9 @@ export async function getUserQueue(): Promise<NetworkResponse | undefined> {
       'X-Gist-User-Anonymous': String(isUsingGuestUserToken()),
       'Content-Language': String(getUserLocale()),
     };
+    const path = `/api/v4/users?sessionId=${getSessionId()}`;
     response = await UserNetworkInstance().post(
-      `/api/v4/users?sessionId=${getSessionId()}`,
+      hasLocalCopy ? path : `${path}&hasLocalCopy=false`,
       {},
       { headers }
     );

@@ -29,11 +29,12 @@ export function getKeyFromLocalStore(key: string): unknown | null {
   return checkKeyForExpiry(key);
 }
 
-export function renewKeyInLocalStore(key: string, expiry: Date): void {
+export function renewKeyInLocalStore(key: string, expiry: Date): boolean {
   const value = getKeyFromLocalStore(key);
-  if (value !== null) {
-    setKeyToLocalStore(key, value, expiry);
-  }
+  if (value === null) return false;
+
+  setKeyToLocalStore(key, value, expiry);
+  return true;
 }
 
 export function clearKeyFromLocalStore(key: string): void {

@@ -349,7 +349,11 @@ async function checkQueueThroughPolling(): Promise<void> {
   if (getUserToken()) {
     if (Gist.isDocumentVisible) {
       if (isQueueFetchDue()) {
-        const response = await getUserQueue();
+        let response = await getUserQueue();
+        if (response?.status === 304 && !(await renewQueueLocalStores())) {
+          log('304 response with no local store, fetching the queue in full.');
+          response = await getUserQueue(false);
+        }
         if (response) {
           if (response.status === 200 || response.status === 204) {
             log('200 response, updating local store.');
@@ -366,7 +370,6 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateInboxMessagesLocalStore(inboxMessages);
           } else if (response.status === 304) {
             log('304 response, using local store.');
-            await renewQueueLocalStores();
           }
           await checkMessageQueue();
         } else {
@@ -381,10 +384,13 @@ async function checkQueueThroughPolling(): Promise<void> {
   }
 }
 
-async function renewQueueLocalStores(): Promise<void> {
-  await renewQueueLocalStore();
-  await renewBroadcastsLocalStore();
-  await renewInboxMessagesLocalStore();
+async function renewQueueLocalStores(): Promise<boolean> {
+  const renewed = [
+    await renewQueueLocalStore(),
+    await renewBroadcastsLocalStore(),
+    await renewInboxMessagesLocalStore(),
+  ];
+  return renewed.every(Boolean);
 }
 
 async function setupSSEQueueListener(): Promise<void> {
