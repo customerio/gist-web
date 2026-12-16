@@ -320,7 +320,7 @@ function showPreviewTooltipWhenTargetRenders(instanceId: string, targetSelector:
       message &&
       getCurrentDisplayType(message) === 'tooltip' &&
       tooltipTargetSelector(message) === targetSelector;
-    if (!message || !stillWantsTarget) return;
+    if (!stillWantsTarget) return;
 
     if (target) {
       await showTooltipComponent(message);
