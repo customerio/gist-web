@@ -36,16 +36,11 @@ export async function updateInboxMessagesLocalStore(messages: InboxMessage[]): P
   Gist.events.dispatch(messageInboxUpdatedEventName, messages);
 }
 
-export async function renewInboxMessagesLocalStore(): Promise<void> {
+export async function renewInboxMessagesLocalStore(): Promise<boolean> {
   const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  if (!inboxLocalStoreName) return;
+  if (!inboxLocalStoreName) return false;
 
-  renewKeyInLocalStore(inboxLocalStoreName, inboxMessagesExpiry());
-}
-
-export async function hasInboxMessagesLocalStore(): Promise<boolean> {
-  const inboxLocalStoreName = await getInboxMessagesLocalStoreName();
-  return inboxLocalStoreName !== null && getKeyFromLocalStore(inboxLocalStoreName) !== null;
+  return renewKeyInLocalStore(inboxLocalStoreName, inboxMessagesExpiry());
 }
 
 function inboxMessagesExpiry(): Date {

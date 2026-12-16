@@ -154,6 +154,22 @@ describe('user-manager', () => {
     expect(hash).not.toBe(null);
   });
 
+  it('getHashedUserToken follows a change of user token', async () => {
+    const holding = (userToken: string): void => {
+      vi.mocked(getKeyFromLocalStore).mockImplementation((key: string) =>
+        key === 'gist.web.userToken' ? userToken : null
+      );
+    };
+    holding('first-token');
+    const first = await getHashedUserToken();
+    holding('second-token');
+    const second = await getHashedUserToken();
+    holding('first-token');
+
+    expect(second).not.toBe(first);
+    expect(await getHashedUserToken()).toBe(first);
+  });
+
   describe('setUserToken reports whether the stored user changed', () => {
     function holding(userToken: string | null, guest = false): void {
       vi.mocked(getKeyFromLocalStore).mockImplementation((key: string) => {

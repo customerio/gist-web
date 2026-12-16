@@ -27,16 +27,11 @@ export async function updateQueueLocalStore(messages: GistMessage[]): Promise<vo
   setKeyToLocalStore(userQueueLocalStoreName, nonBroadcasts, userQueueExpiry());
 }
 
-export async function renewQueueLocalStore(): Promise<void> {
+export async function renewQueueLocalStore(): Promise<boolean> {
   const userQueueLocalStoreName = await getUserQueueLocalStoreName();
-  if (!userQueueLocalStoreName) return;
+  if (!userQueueLocalStoreName) return false;
 
-  renewKeyInLocalStore(userQueueLocalStoreName, userQueueExpiry());
-}
-
-export async function hasQueueLocalStore(): Promise<boolean> {
-  const userQueueLocalStoreName = await getUserQueueLocalStoreName();
-  return userQueueLocalStoreName !== null && getKeyFromLocalStore(userQueueLocalStoreName) !== null;
+  return renewKeyInLocalStore(userQueueLocalStoreName, userQueueExpiry());
 }
 
 function userQueueExpiry(): Date {

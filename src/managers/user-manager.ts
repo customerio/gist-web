@@ -138,12 +138,19 @@ export function isAnonymousUser(): boolean {
   return isUsingGuestUserToken();
 }
 
+let lastHashedUserToken: { userToken: string; hash: string } | null = null;
+
 export async function getHashedUserToken(): Promise<string | null> {
   const userToken = getUserToken();
   if (userToken === null) {
     return null;
   }
-  return await hashString(userToken);
+  if (lastHashedUserToken?.userToken === userToken) {
+    return lastHashedUserToken.hash;
+  }
+  const hash = await hashString(userToken);
+  lastHashedUserToken = { userToken, hash };
+  return hash;
 }
 
 export function getEncodedUserToken(): string | null {

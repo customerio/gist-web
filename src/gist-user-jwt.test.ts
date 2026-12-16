@@ -203,11 +203,8 @@ describe('the user JWT, end to end', () => {
     await holdUserToken('user-1');
   });
 
-  afterEach(async () => {
+  afterEach(() => {
     vi.useRealTimers();
-    // What follows a 304 waits on real SHA-256 digests, which the fake clock doesn't advance.
-    // Let it finish before the next test clears storage.
-    await new Promise((resolve) => setTimeout(resolve, 10));
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
