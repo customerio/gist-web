@@ -28,7 +28,7 @@ import {
   applyTooltipAppearance,
 } from './message-component-manager';
 import { resolveMessageProperties } from './gist-properties-manager';
-import { findElement } from '../utilities/dom';
+import { findElement, waitForElement } from '../utilities/dom';
 import { positions, addPageElement } from './page-component-manager';
 import { getAllCustomAttributes } from './custom-attribute-manager';
 import { checkMessageQueue } from './queue-manager';
@@ -84,6 +84,8 @@ interface GistEventData {
 }
 
 const defaultSnoozeDurationInMinutes = 60;
+const PREVIEW_TARGET_RECHECK_MS = 10000;
+const pendingPreviewTargetWaits = new Set<string>();
 
 const dismissingInstanceIds = new Set<string>();
 
@@ -295,6 +297,37 @@ function resetEmbedState(message: GistMessage): void {
     clearPreviewBarMessage();
     exitPreviewSession();
   }
+}
+
+function tooltipTargetSelector(message: GistMessage): string | undefined {
+  return (
+    (message.properties?.gist?.elementId as string | undefined) || message.elementId || undefined
+  );
+}
+
+// A real session retries a missing target through the queue. A live preview
+// keeps the message loaded for the preview bar, so nothing retries it and the
+// tooltip waits for its target here, for as long as the message still wants it.
+function showPreviewTooltipWhenTargetRenders(instanceId: string, targetSelector: string): void {
+  const waitKey = `${instanceId}:${targetSelector}`;
+  if (pendingPreviewTargetWaits.has(waitKey)) return;
+  pendingPreviewTargetWaits.add(waitKey);
+
+  void waitForElement(targetSelector, PREVIEW_TARGET_RECHECK_MS).then(async (target) => {
+    pendingPreviewTargetWaits.delete(waitKey);
+    const message = fetchMessageByInstanceId(instanceId);
+    const stillWantsTarget =
+      message &&
+      getCurrentDisplayType(message) === 'tooltip' &&
+      tooltipTargetSelector(message) === targetSelector;
+    if (!stillWantsTarget) return;
+
+    if (target) {
+      await showTooltipComponent(message);
+    } else {
+      showPreviewTooltipWhenTargetRenders(instanceId, targetSelector);
+    }
+  });
 }
 
 function resetTooltipState(message: GistMessage): void {
@@ -522,10 +555,7 @@ async function handleGistEvents(e: MessageEvent): Promise<void> {
           const displayType = getCurrentDisplayType(currentMessage);
 
           if (displayType === 'tooltip') {
-            const targetSelector =
-              (currentMessage.properties?.gist?.elementId as string | undefined) ||
-              currentMessage.elementId ||
-              undefined;
+            const targetSelector = tooltipTargetSelector(currentMessage);
             const targetFound = !!targetSelector && !!findElement(targetSelector);
             if (!targetFound) {
               const isLivePreview =
@@ -536,6 +566,9 @@ async function handleGistEvents(e: MessageEvent): Promise<void> {
                 );
                 currentMessage.firstLoad = false;
                 currentMessage.isDisplayChange = false;
+                if (targetSelector) {
+                  showPreviewTooltipWhenTargetRenders(currentInstanceId, targetSelector);
+                }
                 break;
               }
               log(
