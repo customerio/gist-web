@@ -49,6 +49,11 @@ const poll = (promiseFn: () => Promise<unknown>, time: number): Promise<unknown>
 
 let pollingSetup = false;
 let sseSource: EventSource | null = null;
+// Whether a fetch has answered 200, 204 or 304 since the current stream
+// opened. Gist doesn't push what changed while a stream was down, so until the
+// fetch at connect succeeds, heartbeats retry it and leave the stored queue
+// alone.
+let streamQueueConfirmed = false;
 
 const CONTINUATION_ANCHOR_WAIT_MS = 10000;
 const pendingAnchorWaits = new Set<string>();
@@ -364,10 +369,12 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateQueueLocalStore(inAppMessages);
             updateBroadcastsLocalStore(inAppMessages);
             updateInboxMessagesLocalStore(inboxMessages);
+            streamQueueConfirmed = true;
           } else if (response.status === 304) {
             log('304 response, using local store.');
             // Gist answers 304 while the queue it last sent this browser is unchanged.
             await extendStoredQueue();
+            streamQueueConfirmed = true;
           }
           await checkMessageQueue();
         } else {
@@ -404,9 +411,22 @@ async function setupSSEQueueListener(): Promise<void> {
   }
   log(`Starting SSE queue listener on ${sseURL}`);
   sseSource = new EventSource(sseURL);
+  streamQueueConfirmed = false;
   settings.setActiveSSEConnection();
 
+  // The stream belongs to the user it was opened for. Once the user changes,
+  // here or in another tab, it closes, so it never stores its pushes for the
+  // new user or renews the new user's stored queue.
+  const streamUserToken = getUserToken();
+  const closeIfUserChanged = (): boolean => {
+    if (getUserToken() === streamUserToken) return false;
+    log('User changed since the SSE stream opened, closing it.');
+    stopSSEListener(true);
+    return true;
+  };
+
   sseSource.addEventListener('connected', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       log('SSE connection received');
       settings.setUseSSEFlag(true);
@@ -425,6 +445,7 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('messages', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       const messages = JSON.parse(event.data);
       log('SSE message received');
@@ -438,6 +459,7 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('inbox_messages', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       const inboxMessages = JSON.parse(event.data);
       log('SSE inbox messages received');
@@ -453,14 +475,25 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('heartbeat', async () => {
+    if (closeIfUserChanged()) return;
     log('SSE heartbeat received');
     settings.setActiveSSEConnection();
     settings.setUseSSEFlag(true);
-    // While the stream is up, gist-web fetches nothing and Gist pushes the queue
-    // over the stream when it changes, so a heartbeat counts as a 304. Gist
-    // pushes nothing when the queue empties; that waits for the fetch after the
-    // next connect.
-    await extendStoredQueue();
+    try {
+      if (streamQueueConfirmed) {
+        // While the stream is up, gist-web fetches nothing and Gist pushes the
+        // queue over the stream when it changes, so a heartbeat counts as a 304.
+        // Gist pushes nothing when the queue empties; that waits for the fetch
+        // after the next connect.
+        await extendStoredQueue();
+      } else {
+        // The fetch at connect was skipped in a hidden tab, or failed, so
+        // nothing has caught up on what changed while the stream was down.
+        await checkQueueThroughPolling();
+      }
+    } catch (e) {
+      log(`Failed to keep the stored queue current on an SSE heartbeat: ${e}`);
+    }
   });
 }
 

@@ -42,12 +42,16 @@ function pollingHeaders(intervalSeconds: number, useSse: boolean): Record<string
 }
 
 // The whole queue, with the next fetch asked for `intervalSeconds` out.
-function queue(intervalSeconds: number, useSse = false): () => Response {
+function queue(
+  intervalSeconds: number,
+  useSse = false,
+  inboxMessages: unknown[] = [INBOX_MESSAGE]
+): () => Response {
   return () =>
-    new Response(
-      JSON.stringify({ inAppMessages: [MESSAGE, BROADCAST], inboxMessages: [INBOX_MESSAGE] }),
-      { status: 200, headers: { ...JSON_TYPE, ...pollingHeaders(intervalSeconds, useSse) } }
-    );
+    new Response(JSON.stringify({ inAppMessages: [MESSAGE, BROADCAST], inboxMessages }), {
+      status: 200,
+      headers: { ...JSON_TYPE, ...pollingHeaders(intervalSeconds, useSse) },
+    });
 }
 
 // What Gist answers while its read flag holds this browser: no body and no
@@ -58,9 +62,10 @@ function notModified(intervalSeconds: number, useSse = false): () => Response {
 }
 
 // An SSE stream the test drives: it keeps the listeners gist-web adds and
-// emits events on demand.
+// emits events on demand, until gist-web closes it.
 class FakeEventSource {
   static opened: FakeEventSource[] = [];
+  closed = false;
   private listeners = new Map<string, ((event: { data: string }) => unknown)[]>();
 
   constructor(readonly url: string) {
@@ -71,9 +76,12 @@ class FakeEventSource {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
   }
 
-  close(): void {}
+  close(): void {
+    this.closed = true;
+  }
 
   emit(type: string, data = '{}'): void {
+    if (this.closed) return;
     for (const listener of this.listeners.get(type) ?? []) void listener({ data });
   }
 }
@@ -82,6 +90,23 @@ const queueCalls = () => fetchMock.mock.calls.filter(([url]) => url.includes(QUE
 
 async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
+}
+
+// Sets gist-web up with Gist asking for SSE, and returns the stream it opens on
+// the next tick. Gist answers the queue fetches with `answers`, in order.
+async function setupOnSse(...answers: (() => Response)[]): Promise<FakeEventSource> {
+  vi.stubGlobal('EventSource', FakeEventSource);
+  FakeEventSource.opened = [];
+  queueAnswers.push(...answers);
+  await Gist.setup({ siteId: 'site-1', env: 'prod' });
+  await advance(1_100);
+  return FakeEventSource.opened[0];
+}
+
+// What setUserToken in another tab leaves in storage.
+async function signInElsewhere(userToken: string): Promise<void> {
+  const { setKeyToLocalStore } = await import('./utilities/local-storage');
+  setKeyToLocalStore('gist.web.userToken', userToken);
 }
 
 // The user queue, broadcasts and inbox gist-web holds for the visitor, read the
@@ -144,14 +169,9 @@ describe('the stored queue, end to end', () => {
   });
 
   it('keeps them past the hour on SSE heartbeats, with no fetch while the stream is up', async () => {
-    vi.stubGlobal('EventSource', FakeEventSource);
-    FakeEventSource.opened = [];
-    // Gist sends the queue and asks for SSE, then answers the fetch at connect
-    // with a 304, which alone keeps the copy for about 60 minutes.
-    queueAnswers.push(queue(600, true), notModified(600, true));
-    await Gist.setup({ siteId: 'site-1', env: 'prod' });
-    await advance(1_100);
-    const [stream] = FakeEventSource.opened;
+    // Gist answers the fetch at connect with a 304, which alone keeps the copy
+    // for about 60 minutes.
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
 
@@ -160,9 +180,52 @@ describe('the stored queue, end to end', () => {
       await advance(30_000);
     }
 
+    expect(stream.closed).toBe(false);
     expect(FakeEventSource.opened).toHaveLength(1);
     expect(queueCalls()).toHaveLength(2);
     expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('fetches on the first heartbeat after a hidden tab skipped the fetch at connect', async () => {
+    // While the stream was down, the inbox message was deleted on another device.
+    const stream = await setupOnSse(queue(600, true), queue(600, true, []));
+    Gist.isDocumentVisible = false;
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    stream.emit('heartbeat');
+    await advance(100);
+    expect(queueCalls()).toHaveLength(1);
+
+    Gist.isDocumentVisible = true;
+    stream.emit('heartbeat');
+    await advance(100);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual({ ...EVERYTHING, inbox: [] });
+  });
+
+  it('closes the stream on a heartbeat once another tab has signed someone else in', async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    await signInElsewhere('user-2');
+    stream.emit('heartbeat');
+    await advance(100);
+
+    expect(stream.closed).toBe(true);
+  });
+
+  it("closes the stream on a push once another tab has signed someone else in, and doesn't store it for them", async () => {
+    const stream = await setupOnSse(queue(600, true), notModified(600, true));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    await signInElsewhere('user-2');
+    stream.emit('messages', JSON.stringify([MESSAGE]));
+    await advance(100);
+
+    expect(stream.closed).toBe(true);
+    expect(await storedQueueIds()).toEqual(NOTHING);
   });
 
   it('leaves a copy that lapsed before a 304 empty until the next 200', async () => {
