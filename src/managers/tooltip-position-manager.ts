@@ -247,6 +247,8 @@ export interface PositionTooltipOptions {
    * mutation). Not called when the consumer invokes `handle.cleanup()` directly.
    */
   onDetach?: () => void;
+  /** Checked before the tooltip moves to a node that replaced its target. Absent means always follow. */
+  canFollowReplacedTarget?: () => boolean;
 }
 
 /**
@@ -367,21 +369,45 @@ export function positionTooltip(
   position: TooltipPosition,
   options?: PositionTooltipOptions
 ): TooltipHandle | null {
-  const targetElement = findTargetElement(targetSelector);
-  if (!targetElement) {
+  const initialTarget = findTargetElement(targetSelector);
+  if (!initialTarget) {
     return null;
   }
 
+  let targetElement: Element = initialTarget;
   let rafId: number | null = null;
   let mutationRafId: number | null = null;
   let cleaned = false;
   let scrollAncestors: Element[] = [];
   let observer: MutationObserver | null = null;
 
-  try {
-    scrollAncestors = getScrollableAncestors(targetElement);
-  } catch {
-    // getComputedStyle may throw in test environments
+  function listenToScrollAncestorsOf(target: Element): void {
+    for (const ancestor of scrollAncestors) {
+      ancestor.removeEventListener('scroll', onScrollOrResize);
+    }
+    try {
+      scrollAncestors = getScrollableAncestors(target);
+    } catch {
+      // getComputedStyle may throw in test environments
+      scrollAncestors = [];
+    }
+    for (const ancestor of scrollAncestors) {
+      ancestor.addEventListener('scroll', onScrollOrResize, { passive: true });
+    }
+  }
+
+  // Frameworks re-render by swapping a node for a new one matching the same selector.
+  function followReplacedTarget(): boolean {
+    if (options?.canFollowReplacedTarget?.() === false) {
+      return false;
+    }
+    const replacement = findElement(targetSelector);
+    if (!replacement) {
+      return false;
+    }
+    targetElement = replacement;
+    listenToScrollAncestorsOf(replacement);
+    return true;
   }
 
   function update(): void {
@@ -389,7 +415,8 @@ export function positionTooltip(
       return;
     }
 
-    if (!targetElement || !document.contains(targetElement) || !document.contains(tooltipElement)) {
+    const targetGone = !document.contains(targetElement) && !followReplacedTarget();
+    if (targetGone || !document.contains(tooltipElement)) {
       log(`Tooltip or target element removed from DOM, cleaning up listeners`);
       cleanup();
       options?.onDetach?.();
@@ -451,6 +478,7 @@ export function positionTooltip(
     }
   }
 
+  listenToScrollAncestorsOf(targetElement);
   update();
 
   if (cleaned) {
@@ -459,9 +487,6 @@ export function positionTooltip(
 
   window.addEventListener('scroll', onScrollOrResize, { passive: true });
   window.addEventListener('resize', onScrollOrResize, { passive: true });
-  for (const ancestor of scrollAncestors) {
-    ancestor.addEventListener('scroll', onScrollOrResize, { passive: true });
-  }
 
   try {
     observer = new MutationObserver(() => {

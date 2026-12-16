@@ -72,7 +72,8 @@ vi.mock('../templates/tooltip', () => ({
 vi.mock('./page-component-manager', () => ({
   positions: ['x-gist-top', 'x-gist-bottom'],
 }));
-vi.mock('../utilities/message-utils', () => ({
+vi.mock('../utilities/message-utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utilities/message-utils')>()),
   wideOverlayPositions: ['x-gist-top', 'x-gist-bottom'],
 }));
 vi.mock('./tooltip-position-manager', () => ({
@@ -413,6 +414,45 @@ describe('message-component-manager', () => {
         'top',
         expect.objectContaining({ onDetach: expect.any(Function) })
       );
+    });
+
+    it('lets a tooltip follow a replaced target only while its route rule matches the page', async () => {
+      vi.mocked(positionTooltip).mockReturnValue({ cleanup: vi.fn(), reposition: vi.fn() });
+
+      async function canFollowReplacedTargetWithRouteRule(routeRule: string): Promise<boolean> {
+        setupTooltipWrapper('inst-1');
+        vi.mocked(resolveMessageProperties).mockReturnValue({
+          isInlineElement: false,
+          elementId: '',
+          hasRouteRule: true,
+          routeRule,
+          position: '',
+          hasPosition: false,
+          tooltipPosition: 'top',
+          hasTooltipPosition: true,
+          tooltipArrowColor: '#fff',
+          shouldScale: false,
+          campaignId: null,
+          messageWidth: 414,
+          overlayColor: '#00000033',
+          persistent: false,
+          exitClick: false,
+          hasCustomWidth: false,
+          isEmbed: false,
+          embedFrequency: 'always' as const,
+          embedLogView: false,
+        });
+        await showTooltipComponent({
+          messageId: 'msg-1',
+          instanceId: 'inst-1',
+          properties: { gist: { elementId: '#target-el', tooltipPosition: 'top' } },
+        });
+        const options = vi.mocked(positionTooltip).mock.lastCall?.[3];
+        return options?.canFollowReplacedTarget?.() ?? true;
+      }
+
+      expect(await canFollowReplacedTargetWithRouteRule('^/$')).toBe(true);
+      expect(await canFollowReplacedTargetWithRouteRule('^/settings')).toBe(false);
     });
 
     it('defaults tooltip position to bottom when not specified', async () => {

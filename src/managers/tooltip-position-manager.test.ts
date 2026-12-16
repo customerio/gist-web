@@ -479,6 +479,39 @@ describe('tooltip-position-manager', () => {
         );
       });
 
+      it('follows the target when the app replaces it with a node matching the same selector', async () => {
+        const onDetach = vi.fn();
+        const target = createTarget({ top: 100, bottom: 140 });
+        const tooltip = createTooltip({ width: 120, height: 50 });
+        handle = positionTooltip(tooltip, '#target', 'bottom', { onDetach });
+        expect(tooltip.style.top).toBe('156px');
+
+        target.remove();
+        createTarget({ top: 300, bottom: 340 });
+
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(onDetach).not.toHaveBeenCalled();
+        expect(tooltip.style.top).toBe('356px');
+      });
+
+      it('detaches instead of following a replacement when canFollowReplacedTarget is false', async () => {
+        const onDetach = vi.fn();
+        const target = createTarget({});
+        const tooltip = createTooltip({ width: 120, height: 50 });
+        handle = positionTooltip(tooltip, '#target', 'bottom', {
+          onDetach,
+          canFollowReplacedTarget: () => false,
+        });
+
+        target.remove();
+        createTarget({ top: 300, bottom: 340 });
+
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(onDetach).toHaveBeenCalledTimes(1);
+      });
+
       it('cleans up without error when onDetach is not provided', () => {
         let rafCallback: FrameRequestCallback | null = null;
         vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
