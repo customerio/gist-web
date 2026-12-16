@@ -1512,6 +1512,57 @@ describe('message-manager', () => {
         expect(mockGist.currentMessages).toContain(message);
       });
 
+      it('shows the tooltip in live preview once its missing target renders', async () => {
+        const { fetchMessageByInstanceId, getCurrentDisplayType } =
+          await import('../utilities/message-utils');
+        const { resolveMessageProperties } = await import('./gist-properties-manager');
+        const mocks = await import('./message-component-manager');
+
+        vi.mocked(resolveMessageProperties).mockReturnValue(tooltipProperties('#late-target'));
+
+        mockGist.config.isPreviewSession = true;
+
+        const message: GistMessage = {
+          messageId: 'tooltip-preview-late-target',
+          tooltipPosition: 'bottom',
+          elementId: '#late-target',
+          firstLoad: true,
+          properties: {
+            gist: {
+              elementId: '#late-target',
+              tooltipPosition: 'bottom',
+              livePreview: true,
+            },
+          },
+        };
+
+        vi.mocked(getCurrentDisplayType).mockReturnValue('tooltip');
+        await showMessage(message);
+        vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
+
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: {
+              gist: {
+                method: 'routeLoaded',
+                instanceId: message.instanceId,
+                parameters: { route: '/step-1' },
+              },
+            },
+            origin: 'https://renderer.test',
+          })
+        );
+        await vi.dynamicImportSettled();
+        expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+
+        const lateTarget = document.createElement('div');
+        lateTarget.id = 'late-target';
+        document.body.appendChild(lateTarget);
+        await new Promise((r) => setTimeout(r, 0));
+
+        expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+      });
+
       it('gracefully handles invalid selector in routeLoaded instead of throwing', async () => {
         const { fetchMessageByInstanceId, getCurrentDisplayType } =
           await import('../utilities/message-utils');
