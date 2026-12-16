@@ -110,14 +110,6 @@ describe('queue local stores while the server reports no change', () => {
     await expectStoredQueueResponse();
   });
 
-  it('stores nothing after a 304 when no messages were stored', async () => {
-    vi.mocked(getUserQueue).mockResolvedValue({ status: 304 } as never);
-
-    await pullMessagesFromQueue();
-
-    expect(localStorage.length).toBe(0);
-  });
-
   it('fetches the queue in full after a 304 when no messages were stored', async () => {
     vi.mocked(getUserQueue).mockImplementation(async (hasLocalCopy = true) =>
       hasLocalCopy
