@@ -129,7 +129,6 @@ describe('queue local stores while the server reports no change', () => {
     );
 
     await pullMessagesFromQueue();
-    await vi.runAllTimersAsync();
 
     await expectStoredQueueResponse();
   });
