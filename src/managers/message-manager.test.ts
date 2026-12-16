@@ -1512,55 +1512,81 @@ describe('message-manager', () => {
         expect(mockGist.currentMessages).toContain(message);
       });
 
-      it('shows the tooltip in live preview once its missing target renders', async () => {
-        const { fetchMessageByInstanceId, getCurrentDisplayType } =
-          await import('../utilities/message-utils');
-        const { resolveMessageProperties } = await import('./gist-properties-manager');
-        const mocks = await import('./message-component-manager');
+      describe('live preview tooltip whose target renders late', () => {
+        async function loadPreviewTooltipWithMissingTarget() {
+          const { fetchMessageByInstanceId, getCurrentDisplayType } =
+            await import('../utilities/message-utils');
+          const { resolveMessageProperties } = await import('./gist-properties-manager');
+          const mocks = await import('./message-component-manager');
 
-        vi.mocked(resolveMessageProperties).mockReturnValue(tooltipProperties('#late-target'));
+          vi.mocked(resolveMessageProperties).mockReturnValue(tooltipProperties('#late-target'));
 
-        mockGist.config.isPreviewSession = true;
+          mockGist.config.isPreviewSession = true;
 
-        const message: GistMessage = {
-          messageId: 'tooltip-preview-late-target',
-          tooltipPosition: 'bottom',
-          elementId: '#late-target',
-          firstLoad: true,
-          properties: {
-            gist: {
-              elementId: '#late-target',
-              tooltipPosition: 'bottom',
-              livePreview: true,
-            },
-          },
-        };
-
-        vi.mocked(getCurrentDisplayType).mockReturnValue('tooltip');
-        await showMessage(message);
-        vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
-
-        window.dispatchEvent(
-          new MessageEvent('message', {
-            data: {
+          const message: GistMessage = {
+            messageId: 'tooltip-preview-late-target',
+            tooltipPosition: 'bottom',
+            elementId: '#late-target',
+            firstLoad: true,
+            properties: {
               gist: {
-                method: 'routeLoaded',
-                instanceId: message.instanceId,
-                parameters: { route: '/step-1' },
+                elementId: '#late-target',
+                tooltipPosition: 'bottom',
+                livePreview: true,
               },
             },
-            origin: 'https://renderer.test',
-          })
-        );
-        await vi.dynamicImportSettled();
-        expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+          };
 
-        const lateTarget = document.createElement('div');
-        lateTarget.id = 'late-target';
-        document.body.appendChild(lateTarget);
-        await new Promise((r) => setTimeout(r, 0));
+          vi.mocked(getCurrentDisplayType).mockReturnValue('tooltip');
+          await showMessage(message);
+          vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
 
-        expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+          async function dispatchRouteLoaded(): Promise<void> {
+            window.dispatchEvent(
+              new MessageEvent('message', {
+                data: {
+                  gist: {
+                    method: 'routeLoaded',
+                    instanceId: message.instanceId,
+                    parameters: { route: '/step-1' },
+                  },
+                },
+                origin: 'https://renderer.test',
+              })
+            );
+            await vi.dynamicImportSettled();
+          }
+
+          return { message, mocks, dispatchRouteLoaded };
+        }
+
+        async function renderLateTarget(): Promise<void> {
+          addTargetElement('#late-target');
+          await new Promise((r) => setTimeout(r, 0));
+        }
+
+        it('shows the tooltip once its missing target renders', async () => {
+          const { message, mocks, dispatchRouteLoaded } =
+            await loadPreviewTooltipWithMissingTarget();
+
+          await dispatchRouteLoaded();
+          expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+
+          await renderLateTarget();
+          expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+        });
+
+        it('places the tooltip once when the display changes while the target is still missing', async () => {
+          const { message, mocks, dispatchRouteLoaded } =
+            await loadPreviewTooltipWithMissingTarget();
+
+          await dispatchRouteLoaded();
+          message.isDisplayChange = true;
+          await dispatchRouteLoaded();
+
+          await renderLateTarget();
+          expect(mocks.showTooltipComponent).toHaveBeenCalledTimes(1);
+        });
       });
 
       it('gracefully handles invalid selector in routeLoaded instead of throwing', async () => {

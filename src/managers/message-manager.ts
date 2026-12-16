@@ -85,6 +85,7 @@ interface GistEventData {
 
 const defaultSnoozeDurationInMinutes = 60;
 const PREVIEW_TARGET_WAIT_MS = 10000;
+const pendingPreviewTargetWaits = new Set<string>();
 
 const dismissingInstanceIds = new Set<string>();
 
@@ -301,12 +302,17 @@ function resetEmbedState(message: GistMessage): void {
 // A real session retries a missing target through the queue. A live preview
 // keeps the message loaded for the preview bar, so nothing retries it and the
 // tooltip has to wait for its target here.
-function showPreviewTooltipWhenTargetRenders(message: GistMessage, targetSelector: string): void {
+function showPreviewTooltipWhenTargetRenders(instanceId: string, targetSelector: string): void {
+  const waitKey = `${instanceId}:${targetSelector}`;
+  if (pendingPreviewTargetWaits.has(waitKey)) return;
+  pendingPreviewTargetWaits.add(waitKey);
+
   void waitForElement(targetSelector, PREVIEW_TARGET_WAIT_MS).then(async (target) => {
-    if (!target || !message.instanceId) return;
-    const currentMessage = fetchMessageByInstanceId(message.instanceId);
-    if (currentMessage && getCurrentDisplayType(currentMessage) === 'tooltip') {
-      await showTooltipComponent(currentMessage);
+    pendingPreviewTargetWaits.delete(waitKey);
+    if (!target) return;
+    const message = fetchMessageByInstanceId(instanceId);
+    if (message && getCurrentDisplayType(message) === 'tooltip') {
+      await showTooltipComponent(message);
     }
   });
 }
@@ -551,7 +557,7 @@ async function handleGistEvents(e: MessageEvent): Promise<void> {
                 currentMessage.firstLoad = false;
                 currentMessage.isDisplayChange = false;
                 if (targetSelector) {
-                  showPreviewTooltipWhenTargetRenders(currentMessage, targetSelector);
+                  showPreviewTooltipWhenTargetRenders(currentInstanceId, targetSelector);
                 }
                 break;
               }
