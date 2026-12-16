@@ -34,23 +34,48 @@ let Gist: typeof GistClass;
 let fetchMock: ReturnType<typeof vi.fn<(url: string) => Promise<Response>>>;
 let queueAnswers: (() => Response)[];
 
-function pollingHeaders(intervalSeconds: number): Record<string, string> {
-  return { 'x-gist-queue-polling-interval': String(intervalSeconds), 'x-cio-use-sse': 'False' };
+function pollingHeaders(intervalSeconds: number, useSse: boolean): Record<string, string> {
+  return {
+    'x-gist-queue-polling-interval': String(intervalSeconds),
+    'x-cio-use-sse': useSse ? 'True' : 'False',
+  };
 }
 
 // The whole queue, with the next fetch asked for `intervalSeconds` out.
-function queue(intervalSeconds: number): () => Response {
+function queue(intervalSeconds: number, useSse = false): () => Response {
   return () =>
     new Response(
       JSON.stringify({ inAppMessages: [MESSAGE, BROADCAST], inboxMessages: [INBOX_MESSAGE] }),
-      { status: 200, headers: { ...JSON_TYPE, ...pollingHeaders(intervalSeconds) } }
+      { status: 200, headers: { ...JSON_TYPE, ...pollingHeaders(intervalSeconds, useSse) } }
     );
 }
 
 // What Gist answers while its read flag holds this browser: no body and no
 // content type.
-function notModified(intervalSeconds: number): () => Response {
-  return () => new Response(null, { status: 304, headers: pollingHeaders(intervalSeconds) });
+function notModified(intervalSeconds: number, useSse = false): () => Response {
+  return () =>
+    new Response(null, { status: 304, headers: pollingHeaders(intervalSeconds, useSse) });
+}
+
+// An SSE stream the test drives: it keeps the listeners gist-web adds and
+// emits events on demand.
+class FakeEventSource {
+  static opened: FakeEventSource[] = [];
+  private listeners = new Map<string, ((event: { data: string }) => unknown)[]>();
+
+  constructor(readonly url: string) {
+    FakeEventSource.opened.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: { data: string }) => unknown): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  close(): void {}
+
+  emit(type: string, data = '{}'): void {
+    for (const listener of this.listeners.get(type) ?? []) void listener({ data });
+  }
 }
 
 const queueCalls = () => fetchMock.mock.calls.filter(([url]) => url.includes(QUEUE_PATH));
@@ -103,17 +128,40 @@ describe('the stored queue, end to end', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the queue, broadcasts and inbox past the hour while every fetch gets a 304', async () => {
+  it('keeps the queue, broadcasts and inbox through two hours of 304s', async () => {
     // Gist sends the queue once, then answers 304 to a fetch every 10 minutes.
     queueAnswers.push(queue(600));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
     await advance(100);
     expect(await storedQueueIds()).toEqual(EVERYTHING);
 
-    await advance(70 * MINUTE);
+    await advance(125 * MINUTE);
 
-    // One 200 and six 304s, the last at about 60 minutes.
-    expect(queueCalls()).toHaveLength(7);
+    // One 200 and twelve 304s. A copy kept only by the early 304s would have
+    // lapsed by now.
+    expect(queueCalls()).toHaveLength(13);
+    expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('keeps them past the hour on SSE heartbeats, with no fetch while the stream is up', async () => {
+    vi.stubGlobal('EventSource', FakeEventSource);
+    FakeEventSource.opened = [];
+    // Gist sends the queue and asks for SSE, then answers the fetch at connect
+    // with a 304, which alone keeps the copy for about 60 minutes.
+    queueAnswers.push(queue(600, true), notModified(600, true));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(1_100);
+    const [stream] = FakeEventSource.opened;
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    for (let elapsed = 0; elapsed < 65 * MINUTE; elapsed += 30_000) {
+      stream.emit('heartbeat');
+      await advance(30_000);
+    }
+
+    expect(FakeEventSource.opened).toHaveLength(1);
+    expect(queueCalls()).toHaveLength(2);
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 

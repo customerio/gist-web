@@ -366,14 +366,8 @@ async function checkQueueThroughPolling(): Promise<void> {
             updateInboxMessagesLocalStore(inboxMessages);
           } else if (response.status === 304) {
             log('304 response, using local store.');
-            // Gist answers 304 while the queue it last sent this browser is
-            // unchanged, so each 304 gives the stored copy another hour. A copy
-            // that has already lapsed stays empty until the next 200.
-            await Promise.all([
-              extendQueueLocalStore(),
-              extendBroadcastsLocalStore(),
-              extendInboxMessagesLocalStore(),
-            ]);
+            // Gist answers 304 while the queue it last sent this browser is unchanged.
+            await extendStoredQueue();
           }
           await checkMessageQueue();
         } else {
@@ -386,6 +380,17 @@ async function checkQueueThroughPolling(): Promise<void> {
   } else {
     log(`User token reset, skipping queue check.`);
   }
+}
+
+// Gives the stored user queue, broadcasts and inbox another hour while Gist
+// says they are current. A copy that has already lapsed stays empty until the
+// next 200.
+async function extendStoredQueue(): Promise<void> {
+  await Promise.all([
+    extendQueueLocalStore(),
+    extendBroadcastsLocalStore(),
+    extendInboxMessagesLocalStore(),
+  ]);
 }
 
 async function setupSSEQueueListener(): Promise<void> {
@@ -451,6 +456,11 @@ async function setupSSEQueueListener(): Promise<void> {
     log('SSE heartbeat received');
     settings.setActiveSSEConnection();
     settings.setUseSSEFlag(true);
+    // While the stream is up, gist-web fetches nothing and Gist pushes the queue
+    // over the stream when it changes, so a heartbeat counts as a 304. Gist
+    // pushes nothing when the queue empties; that waits for the fetch after the
+    // next connect.
+    await extendStoredQueue();
   });
 }
 
