@@ -419,7 +419,9 @@ function renderRow(
   }
 
   jist.mode = jistMode;
-  jist.formatDate = formatRelativeDate;
+  const language = message.properties?.language;
+  jist.formatDate = (isoString) =>
+    formatRelativeDate(isoString, typeof language === 'string' ? language : undefined);
   jist.data = (message.properties ?? {}) as unknown as Record<string, unknown>;
 
   jist.template = ((message as Record<string, unknown>).type as string) ?? null;
@@ -534,25 +536,36 @@ const RELATIVE_TIME_UNITS: [number, Intl.RelativeTimeFormatUnit, number][] = [
   [Infinity, 'year', 31536000],
 ];
 
-let cachedFormatter: Intl.RelativeTimeFormat | null = null;
-let cachedLocale: string | null = null;
+const formatters = new Map<string, Intl.RelativeTimeFormat>();
 
-function getRelativeTimeFormatter(): Intl.RelativeTimeFormat {
-  const locale = getUserLocale();
-  if (cachedFormatter && cachedLocale === locale) return cachedFormatter;
-  cachedLocale = locale;
-  cachedFormatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-  return cachedFormatter;
+function formatterFor(locale: string): Intl.RelativeTimeFormat {
+  let formatter = formatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+    formatters.set(locale, formatter);
+  }
+  return formatter;
 }
 
-function formatRelativeDate(isoString: string): string {
+function getRelativeTimeFormatter(messageLanguage?: string): Intl.RelativeTimeFormat {
+  if (messageLanguage) {
+    try {
+      return formatterFor(messageLanguage);
+    } catch {
+      // A language code the browser can't parse throws; use the browser's language instead.
+    }
+  }
+  return formatterFor(getUserLocale());
+}
+
+function formatRelativeDate(isoString: string, messageLanguage?: string): string {
   const diffSeconds = Math.round((Date.now() - new Date(isoString).getTime()) / 1000);
   if (Number.isNaN(diffSeconds)) return isoString;
 
   const [, unit, divisor] = RELATIVE_TIME_UNITS.find(
     ([threshold]) => Math.abs(diffSeconds) < threshold
   )!;
-  return getRelativeTimeFormatter().format(-Math.round(diffSeconds / divisor), unit);
+  return getRelativeTimeFormatter(messageLanguage).format(-Math.round(diffSeconds / divisor), unit);
 }
 
 function positionStyles(position: string, isPanel = false): Record<string, string> {

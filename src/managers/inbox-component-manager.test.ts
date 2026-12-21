@@ -505,6 +505,29 @@ describe('inbox-component-manager', () => {
     });
   });
 
+  describe('message dates', () => {
+    async function dateFor(properties: Record<string, unknown>): Promise<string> {
+      await openPanelWith([makeInboxMessage({ properties })]);
+      const jist = document.querySelector('jist-template') as unknown as {
+        formatDate: (isoString: string, name: string) => string;
+      };
+      const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+      return jist.formatDate(twoHoursAgo, 'timestamp');
+    }
+
+    it.each([
+      ['in the language of the version that was sent', { language: 'sv' }, 'för 2 timmar sedan'],
+      ["in the browser's language when the message has none", {}, '2 hours ago'],
+      [
+        "in the browser's language when the message's language can't be read",
+        { language: 'not a language' },
+        '2 hours ago',
+      ],
+    ])('writes the date %s', async (_name, properties, expected) => {
+      expect(await dateFor(properties)).toBe(expected);
+    });
+  });
+
   describe('inbox action handling', () => {
     async function openPanelAndGetJist(...messages: InboxMessage[]): Promise<HTMLElement> {
       await openPanelWith(messages);
