@@ -548,14 +548,19 @@ function formatterFor(locale: string): Intl.RelativeTimeFormat {
 }
 
 function getRelativeTimeFormatter(messageLanguage?: string): Intl.RelativeTimeFormat {
-  if (messageLanguage) {
-    try {
-      return formatterFor(messageLanguage);
-    } catch {
-      // A language code the browser can't parse throws; use the browser's language instead.
-    }
+  if (messageLanguage && isSupportedLocale(messageLanguage)) {
+    return formatterFor(messageLanguage);
   }
   return formatterFor(getUserLocale());
+}
+
+// The constructor quietly swaps an unsupported language for the browser default, skipping the user's locale.
+function isSupportedLocale(locale: string): boolean {
+  try {
+    return Intl.RelativeTimeFormat.supportedLocalesOf(locale).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 function formatRelativeDate(isoString: string, messageLanguage?: string): string {

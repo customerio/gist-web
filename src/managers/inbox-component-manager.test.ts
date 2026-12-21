@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../gist', () => ({
   default: {
@@ -67,6 +67,8 @@ import {
   removeInboxMessage,
 } from './inbox-message-manager';
 import { resolveRendererColorScheme } from './message-component-manager';
+import { setUserLocale } from './locale-manager';
+import { clearKeyFromLocalStore } from '../utilities/local-storage';
 import type { InboxMessage } from './inbox-message-manager';
 import type { Branding, InboxPattern } from '../types';
 
@@ -506,6 +508,9 @@ describe('inbox-component-manager', () => {
   });
 
   describe('message dates', () => {
+    beforeEach(() => setUserLocale('fr-FR'));
+    afterEach(() => clearKeyFromLocalStore('gist.web.userLocale'));
+
     async function dateFor(properties: Record<string, unknown>): Promise<string> {
       await openPanelWith([makeInboxMessage({ properties })]);
       const jist = document.querySelector('jist-template') as unknown as {
@@ -517,11 +522,16 @@ describe('inbox-component-manager', () => {
 
     it.each([
       ['in the language of the version that was sent', { language: 'sv' }, 'för 2 timmar sedan'],
-      ["in the browser's language when the message has none", {}, '2 hours ago'],
+      ["in the user's locale when the message has no language", {}, 'il y a 2 heures'],
       [
-        "in the browser's language when the message's language can't be read",
+        "in the user's locale when the message's language can't be read",
         { language: 'not a language' },
-        '2 hours ago',
+        'il y a 2 heures',
+      ],
+      [
+        "in the user's locale when the browser doesn't support the message's language",
+        { language: 'zz-ZZ' },
+        'il y a 2 heures',
       ],
     ])('writes the date %s', async (_name, properties, expected) => {
       expect(await dateFor(properties)).toBe(expected);
