@@ -792,6 +792,37 @@ describe('the user JWT, end to end', () => {
       expect(userTokenSent(calls('/api/v1/messages/queue-1')[0])).toBe(BOB);
     });
 
+    it('tells inbox listeners nobody is signed in when someone signs in straight after clearUserToken()', async () => {
+      const bob = jwtFor(BOB);
+      void Gist.setUserJwt(bob);
+      queueAnswers.push({ response: queueWithNewMessages });
+      await setup();
+      await advance(100);
+      await Gist.setUserJwt(jwtFor(ALICE));
+      const inboxes: unknown[] = [];
+      Gist.events.on('messageInboxUpdated', (messages) => inboxes.push(messages));
+
+      const signingOut = Gist.clearUserToken();
+      const signingIn = Gist.setUserJwt(bob);
+      await Promise.all([signingOut, signingIn]);
+
+      expect(inboxes).toEqual([[], [expect.objectContaining({ queueId: 'inbox-queue-new' })]]);
+    });
+
+    it("tells inbox listeners nobody is signed in, then shows the guest's inbox, on a site with guest sessions", async () => {
+      localStorage.removeItem(USER_TOKEN_KEY);
+      queueAnswers.push({ response: queueWithNewMessages });
+      await setup({ useAnonymousSession: true });
+      await advance(100);
+      await Gist.setUserJwt(jwtFor(ALICE));
+      const inboxes: unknown[] = [];
+      Gist.events.on('messageInboxUpdated', (messages) => inboxes.push(messages));
+
+      await Gist.clearUserToken();
+
+      expect(inboxes).toEqual([[], [expect.objectContaining({ queueId: 'inbox-queue-new' })]]);
+    });
+
     it('keeps a JWT set right after clearUserToken() without awaiting it', async () => {
       await setup();
       await advance(100);
