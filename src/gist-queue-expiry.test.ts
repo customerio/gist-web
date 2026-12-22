@@ -432,6 +432,19 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('keeps to the polling schedule when a guest is reset and stays the same guest', async () => {
+    localStorage.clear();
+    queueAnswers.push(queue(600));
+    await Gist.setup({ siteId: 'site-1', env: 'prod', useAnonymousSession: true });
+    await advance(100);
+
+    // Data Pipelines JS does this on every page load of a visitor it can't name.
+    await Gist.clearUserToken();
+    await advance(5_000);
+
+    expect(queueCalls()).toHaveLength(1);
+  });
+
   it('keeps the stream when the site identifies the same user again', async () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));

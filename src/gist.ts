@@ -10,6 +10,7 @@ import {
 import {
   setUserToken,
   clearUserToken,
+  getUserToken,
   useGuestSession,
   isUserNamedByJwt,
 } from './managers/user-manager';
@@ -269,12 +270,15 @@ export default class Gist {
       log('Embed-only mode, ignoring user token reset.');
       return;
     }
+    const previousUserToken = getUserToken();
     clearUserToken();
-    applyUserTokenChange();
-    destroyInbox();
     if (this.config.useAnonymousSession) {
       useGuestSession();
     }
+    // Data Pipelines JS clears the user on every page load of a visitor it can't
+    // name, who then stays the same guest and keeps the polling schedule.
+    applyUserTokenChange(getUserToken() !== previousUserToken);
+    destroyInbox();
     stopSSEListener(true);
     await startQueueListener();
   }

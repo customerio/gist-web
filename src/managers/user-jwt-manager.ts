@@ -137,13 +137,15 @@ export function setUserJwt(jwt: string | null): boolean {
  * queue fetch, as setUserJwt does, so the new user's queue doesn't wait for the
  * previous user's polling schedule.
  */
-export function applyUserTokenChange(): void {
+export function applyUserTokenChange(userChanged = true): void {
   if (getUserJwt() !== null) {
     clearUserJwt();
   }
   lastStoredHere = null;
   startOverForNewUser();
-  queueFetchRequested = true;
+  if (userChanged) {
+    queueFetchRequested = true;
+  }
 }
 
 export function getRequestIdentity(): RequestIdentity {
