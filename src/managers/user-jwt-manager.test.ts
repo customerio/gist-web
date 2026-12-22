@@ -393,6 +393,15 @@ describe('user-jwt-manager', () => {
       rejectCurrent();
       expect(mockDispatch).toHaveBeenCalledTimes(1);
     });
+
+    it("asks for a queue fetch, so the new user doesn't wait for the previous user's schedule", () => {
+      expect(jwt.isQueueFetchRequested()).toBe(false);
+
+      jwt.applyUserTokenChange();
+
+      expect(jwt.isQueueFetchRequested()).toBe(true);
+      expect(jwt.isRequestedQueueFetchHeld(600)).toBe(false);
+    });
   });
 
   // Every tab shares the stored JWT and the user it names; the pause is this tab's.

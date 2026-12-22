@@ -9,7 +9,7 @@ export interface UserJwtRejectedEvent {
 }
 
 /** The user token and JWT a request to Gist was sent with. */
-interface RequestIdentity {
+export interface RequestIdentity {
   userToken: string | null;
   userJwt: string | null;
 }
@@ -43,7 +43,8 @@ let pausedForUserJwt: string | null = null;
 // The user token of the request whose rejection last counted. Another tab's
 // change of user starts this tab over, as a change made here does.
 let userTokenAtRejection: string | null = null;
-// setUserJwt asked for a queue fetch that hasn't been sent yet.
+// setUserJwt, or a change of user made in this tab, asked for a queue fetch that
+// hasn't been sent yet.
 let queueFetchRequested = false;
 // From a counted rejection until a queue fetch succeeds or the user changes, the
 // fetches setUserJwt asks for go at most once per polling interval, so an app
@@ -132,14 +133,19 @@ export function setUserJwt(jwt: string | null): boolean {
  * Applies a change of user made with setUserToken or clearUserToken in this tab.
  * setUserToken changes the user only while no stored JWT names one (see gist.ts),
  * so a JWT still stored then names nobody, and it goes. A change of user also
- * lifts this tab's pause and starts the one-event-per-JWT count over.
+ * lifts this tab's pause, starts the one-event-per-JWT count over and asks for a
+ * queue fetch, as setUserJwt does, so the new user's queue doesn't wait for the
+ * previous user's polling schedule.
  */
-export function applyUserTokenChange(): void {
+export function applyUserTokenChange(userChanged = true): void {
   if (getUserJwt() !== null) {
     clearUserJwt();
   }
   lastStoredHere = null;
   startOverForNewUser();
+  if (userChanged) {
+    queueFetchRequested = true;
+  }
 }
 
 export function getRequestIdentity(): RequestIdentity {

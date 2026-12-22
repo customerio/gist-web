@@ -433,6 +433,7 @@ describe('Gist', () => {
     it('stops SSE and restarts queue listener', async () => {
       await Gist.setup(baseConfig());
       vi.mocked(startQueueListener).mockClear();
+      vi.mocked(setUserToken).mockReturnValueOnce(true);
 
       await Gist.setUserToken('token-123');
 
@@ -448,6 +449,18 @@ describe('Gist', () => {
       await Gist.setUserToken('token-123', expiry);
 
       expect(setUserToken).toHaveBeenCalledWith('token-123', expiry);
+    });
+
+    it('keeps the SSE stream when the same user is set again', async () => {
+      await Gist.setup(baseConfig());
+      vi.mocked(stopSSEListener).mockClear();
+      vi.mocked(startQueueListener).mockClear();
+      vi.mocked(setUserToken).mockReturnValueOnce(false);
+
+      await Gist.setUserToken('token-123');
+
+      expect(stopSSEListener).not.toHaveBeenCalled();
+      expect(startQueueListener).toHaveBeenCalled();
     });
   });
 

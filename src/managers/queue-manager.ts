@@ -18,18 +18,23 @@ import { positions } from './page-component-manager';
 import { clearKeyFromLocalStore, getKeyFromLocalStore } from '../utilities/local-storage';
 import {
   updateBroadcastsLocalStore,
+  extendBroadcastsLocalStore,
   getEligibleBroadcasts,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
   updateQueueLocalStore,
+  extendQueueLocalStore,
   getMessagesFromLocalStore,
   isMessageLoading,
   setMessageLoading,
   getSavedMessageState,
   isMessageSnoozed,
 } from './message-user-queue-manager';
-import { updateInboxMessagesLocalStore } from './inbox-message-manager';
+import {
+  updateInboxMessagesLocalStore,
+  extendInboxMessagesLocalStore,
+} from './inbox-message-manager';
 import type { InboxMessage } from './inbox-message-manager';
 import { settings } from '../services/settings';
 import { applyDisplaySettings, matchesPageUrl, matchesRouteRule } from '../utilities/message-utils';
@@ -44,6 +49,12 @@ const poll = (promiseFn: () => Promise<unknown>, time: number): Promise<unknown>
 
 let pollingSetup = false;
 let sseSource: EventSource | null = null;
+// Whether a fetch sent since the current stream opened has answered 200, 204
+// or 304. Gist doesn't push what changed while a stream was down, so until such
+// a fetch succeeds, heartbeats retry it and leave the stored queue alone.
+let streamQueueConfirmed = false;
+// How many pushes have arrived, so a fetch can tell that one landed while it was out.
+const pushesReceived = { queue: 0, inbox: 0 };
 
 const CONTINUATION_ANCHOR_WAIT_MS = 10000;
 const pendingAnchorWaits = new Set<string>();
@@ -320,7 +331,8 @@ export async function pullMessagesFromQueue(): Promise<void> {
 }
 
 // Every tab shares the polling schedule through local storage. The pause after a
-// rejected JWT, and the fetch setUserJwt asks for, belong to this tab alone.
+// rejected JWT, and the fetch setUserJwt or a change of user asks for, belong to
+// this tab alone.
 function isQueueFetchDue(): boolean {
   if (isQueuePausedByUserJwtRejection()) {
     log('Queue fetches paused until a new user JWT or a change of user.');
@@ -344,6 +356,10 @@ async function checkQueueThroughPolling(): Promise<void> {
   if (getUserToken()) {
     if (Gist.isDocumentVisible) {
       if (isQueueFetchDue()) {
+        // An answer to a fetch sent before the current stream opened says
+        // nothing about what changed after it, so it doesn't confirm the stream.
+        const stream = sseSource;
+        const pushesBefore = { ...pushesReceived };
         const response = await getUserQueue();
         if (response) {
           if (response.status === 200 || response.status === 204) {
@@ -356,11 +372,22 @@ async function checkQueueThroughPolling(): Promise<void> {
               | undefined;
             const inAppMessages = data?.inAppMessages ?? [];
             const inboxMessages = data?.inboxMessages ?? [];
-            updateQueueLocalStore(inAppMessages);
+            // A push that landed while the fetch was out can be newer than this
+            // answer, so it stays. Pushes carry only the user's own queue, so
+            // broadcasts always come from the answer.
+            if (pushesReceived.queue === pushesBefore.queue) {
+              updateQueueLocalStore(inAppMessages);
+            }
             updateBroadcastsLocalStore(inAppMessages);
-            updateInboxMessagesLocalStore(inboxMessages);
+            if (pushesReceived.inbox === pushesBefore.inbox) {
+              updateInboxMessagesLocalStore(inboxMessages);
+            }
+            confirmStream(stream);
           } else if (response.status === 304) {
             log('304 response, using local store.');
+            // Gist answers 304 while the queue it last sent this browser is unchanged.
+            await extendStoredQueue();
+            confirmStream(stream);
           }
           await checkMessageQueue();
         } else {
@@ -375,6 +402,31 @@ async function checkQueueThroughPolling(): Promise<void> {
   }
 }
 
+// A successful fetch sent while `stream` was the open stream confirms it. An
+// answer to a fetch sent before the current stream opened confirms nothing,
+// and it has just scheduled the next fetch a polling interval out, which would
+// hold back the current stream's catch-up fetch; clearing that schedule lets
+// the next heartbeat fetch.
+function confirmStream(stream: EventSource | null): void {
+  if (sseSource === stream) {
+    streamQueueConfirmed = true;
+  } else if (sseSource !== null) {
+    clearKeyFromLocalStore(userQueueNextPullCheckLocalStoreName);
+  }
+}
+
+// Gives the stored user queue, broadcasts and inbox another hour while Gist
+// says they are current, and returns whether all three were there. A copy that
+// has already lapsed stays empty until the next 200.
+async function extendStoredQueue(): Promise<boolean> {
+  const kept = await Promise.all([
+    extendQueueLocalStore(),
+    extendBroadcastsLocalStore(),
+    extendInboxMessagesLocalStore(),
+  ]);
+  return kept.every(Boolean);
+}
+
 async function setupSSEQueueListener(): Promise<void> {
   stopSSEListener();
 
@@ -386,9 +438,24 @@ async function setupSSEQueueListener(): Promise<void> {
   }
   log(`Starting SSE queue listener on ${sseURL}`);
   sseSource = new EventSource(sseURL);
+  streamQueueConfirmed = false;
   settings.setActiveSSEConnection();
 
+  // The stream belongs to the user it was opened for. Once the user changes,
+  // here or in another tab, it closes, so it never stores its pushes for the
+  // new user or renews the new user's stored queue. It gives up the shared
+  // stream only if this tab holds it: another tab may already hold it for the
+  // new user.
+  const streamUserToken = getUserToken();
+  const closeIfUserChanged = (): boolean => {
+    if (getUserToken() === streamUserToken) return false;
+    log('User changed since the SSE stream opened, closing it.');
+    stopSSEListener(settings.isSSEConnectionManagedBySDK());
+    return true;
+  };
+
   sseSource.addEventListener('connected', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       log('SSE connection received');
       settings.setUseSSEFlag(true);
@@ -407,11 +474,13 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('messages', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       const messages = JSON.parse(event.data);
       log('SSE message received');
-      await updateQueueLocalStore(messages);
-      await updateBroadcastsLocalStore(messages);
+      pushesReceived.queue += 1;
+      // Both stores take their key in this task, for the user checked above.
+      await Promise.all([updateQueueLocalStore(messages), updateBroadcastsLocalStore(messages)]);
       await checkMessageQueue();
     } catch (e) {
       log(`Failed to parse SSE message: ${e}`);
@@ -420,9 +489,11 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('inbox_messages', async (event) => {
+    if (closeIfUserChanged()) return;
     try {
       const inboxMessages = JSON.parse(event.data);
       log('SSE inbox messages received');
+      pushesReceived.inbox += 1;
       await updateInboxMessagesLocalStore(inboxMessages);
     } catch (e) {
       log(`Failed to parse SSE inbox messages: ${e}`);
@@ -435,9 +506,26 @@ async function setupSSEQueueListener(): Promise<void> {
   });
 
   sseSource.addEventListener('heartbeat', async () => {
+    if (closeIfUserChanged()) return;
     log('SSE heartbeat received');
     settings.setActiveSSEConnection();
     settings.setUseSSEFlag(true);
+    try {
+      // While the stream is up, gist-web fetches nothing and Gist pushes the
+      // queue over the stream when it changes, so on a confirmed stream a
+      // heartbeat counts as a 304. Gist pushes nothing when the queue empties;
+      // that waits for the fetch after the next connect.
+      const renewed = streamQueueConfirmed && (await extendStoredQueue());
+      if (!renewed) {
+        // Either no fetch sent since this stream opened has succeeded (the one
+        // at connect was skipped in a hidden tab, failed, or was dropped while
+        // an older fetch was out), or a stored copy is missing and only a 200
+        // brings it back. Fetch on the polling schedule until one does.
+        await checkQueueThroughPolling();
+      }
+    } catch (e) {
+      log(`Failed to keep the stored queue current on an SSE heartbeat: ${e}`);
+    }
   });
 }
 

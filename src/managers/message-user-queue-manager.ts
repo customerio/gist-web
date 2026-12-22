@@ -2,6 +2,7 @@ import {
   getKeyFromLocalStore,
   setKeyToLocalStore,
   clearKeyFromLocalStore,
+  extendKeyExpiryInLocalStore,
 } from '../utilities/local-storage';
 import { getHashedUserToken } from './user-manager';
 import { log } from '../utilities/log';
@@ -26,6 +27,16 @@ export async function updateQueueLocalStore(messages: GistMessage[]): Promise<vo
   const expiryDate = new Date();
   expiryDate.setMinutes(expiryDate.getMinutes() + messagesLocalStoreCacheInMinutes);
   setKeyToLocalStore(userQueueLocalStoreName, nonBroadcasts, expiryDate);
+}
+
+// Returns whether there was a stored queue to keep.
+export async function extendQueueLocalStore(): Promise<boolean> {
+  const userQueueLocalStoreName = await getUserQueueLocalStoreName();
+  if (!userQueueLocalStoreName) return false;
+
+  const expiryDate = new Date();
+  expiryDate.setMinutes(expiryDate.getMinutes() + messagesLocalStoreCacheInMinutes);
+  return extendKeyExpiryInLocalStore(userQueueLocalStoreName, expiryDate);
 }
 
 export async function getMessagesFromLocalStore(): Promise<GistMessage[]> {

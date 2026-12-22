@@ -10,6 +10,7 @@ import {
 import {
   setUserToken,
   clearUserToken,
+  getUserToken,
   useGuestSession,
   isUserNamedByJwt,
 } from './managers/user-manager';
@@ -204,8 +205,10 @@ export default class Gist {
     // Before the first await, so this never drops a JWT the app sets right after it.
     if (setUserToken(userToken, expiryDate)) {
       applyUserTokenChange();
+      // Only a change of user restarts the stream. Data Pipelines JS sets the
+      // same user on every page load and identify, and that keeps the stream.
+      stopSSEListener(true);
     }
-    stopSSEListener(true);
     await startQueueListener();
   }
 
@@ -267,12 +270,15 @@ export default class Gist {
       log('Embed-only mode, ignoring user token reset.');
       return;
     }
+    const previousUserToken = getUserToken();
     clearUserToken();
-    applyUserTokenChange();
-    destroyInbox();
     if (this.config.useAnonymousSession) {
       useGuestSession();
     }
+    // Data Pipelines JS clears the user on every page load of a visitor it can't
+    // name, who then stays the same guest and keeps the polling schedule.
+    applyUserTokenChange(getUserToken() !== previousUserToken);
+    destroyInbox();
     stopSSEListener(true);
     await startQueueListener();
   }
