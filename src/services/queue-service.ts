@@ -18,6 +18,7 @@ import {
   markQueueFetchSent,
   markQueueFetchSucceeded,
 } from '../managers/user-jwt-manager';
+import type { RequestIdentity } from '../managers/user-jwt-manager';
 import { getUserLocale } from '../managers/locale-manager';
 import { processInboxConfig } from '../managers/inbox-config-manager';
 import { settings, realtimeApiEndpoint } from './settings';
@@ -63,11 +64,7 @@ export async function getUserQueue(): Promise<NetworkResponse | undefined> {
     checkInProgress = false;
   }
 
-  if (sentWith.userToken !== getUserToken()) {
-    log('User token changed, clearing queue next pull check.');
-    clearKeyFromLocalStore(userQueueNextPullCheckLocalStoreName);
-    return;
-  }
+  if (discardIfUserChanged(sentWith)) return;
 
   // The JWT changed while the fetch was out, and the user token is the same
   // (checked above). Gist marks what a 200 carries as read for this browser and
@@ -92,7 +89,16 @@ export async function getUserQueue(): Promise<NetworkResponse | undefined> {
   }
   setQueueUseSSE(response);
   await processInboxConfig(response);
+  // The user can change while the inbox's branding and templates load.
+  if (discardIfUserChanged(sentWith)) return;
   return response;
+}
+
+function discardIfUserChanged(sentWith: RequestIdentity): boolean {
+  if (sentWith.userToken === getUserToken()) return false;
+  log('User token changed, clearing queue next pull check.');
+  clearKeyFromLocalStore(userQueueNextPullCheckLocalStoreName);
+  return true;
 }
 
 function isSuccessful(response?: NetworkResponse): boolean {

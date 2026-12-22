@@ -9,7 +9,7 @@ export interface UserJwtRejectedEvent {
 }
 
 /** The user token and JWT a request to Gist was sent with. */
-interface RequestIdentity {
+export interface RequestIdentity {
   userToken: string | null;
   userJwt: string | null;
 }

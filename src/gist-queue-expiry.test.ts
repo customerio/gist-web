@@ -445,6 +445,31 @@ describe('the stored queue, end to end', () => {
     expect(queueCalls()).toHaveLength(1);
   });
 
+  it("stores nothing for a new user from the previous user's answer when they switch while the inbox loads", async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
+    const answerQueue = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url) =>
+      url.includes(QUEUE_PATH)
+        ? answerQueue(url)
+        : new Promise((resolve) =>
+            setTimeout(() => resolve(new Response('{}', { status: 200, headers: JSON_TYPE })), 500)
+          )
+    );
+    queueAnswers.push(() => {
+      const response = queue(600)();
+      response.headers.set('x-cio-inbox-enabled', 'true');
+      return response;
+    });
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(200);
+
+    await Gist.setUserToken('user-2');
+    await advance(5_000);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual(NOTHING);
+  });
+
   it('keeps the stream when the site identifies the same user again', async () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
