@@ -409,6 +409,23 @@ describe('the stored queue, end to end', () => {
     });
   });
 
+  it('keeps a push that lands while a fetch is out, and takes the broadcasts from the answer', async () => {
+    const stream = await setupOnSse(queue(600, true), slow(queue(600, true), 400));
+    stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
+    await advance(100);
+
+    stream.emit('messages', JSON.stringify([NEW_MESSAGE]));
+    stream.emit('inbox_messages', JSON.stringify([{ ...INBOX_MESSAGE, queueId: 'inbox-queue-2' }]));
+    await advance(1_000);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(await storedQueueIds()).toEqual({
+      inApp: ['queue-2'],
+      broadcasts: ['broadcast-queue-1'],
+      inbox: ['inbox-queue-2'],
+    });
+  });
+
   it('closes the stream when it connects after another tab has signed someone else in, without fetching', async () => {
     const stream = await setupOnSse(queue(600, true));
     await signInElsewhere('user-2');

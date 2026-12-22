@@ -53,6 +53,8 @@ let sseSource: EventSource | null = null;
 // or 304. Gist doesn't push what changed while a stream was down, so until such
 // a fetch succeeds, heartbeats retry it and leave the stored queue alone.
 let streamQueueConfirmed = false;
+// How many pushes have arrived, so a fetch can tell that one landed while it was out.
+const pushesReceived = { queue: 0, inbox: 0 };
 
 const CONTINUATION_ANCHOR_WAIT_MS = 10000;
 const pendingAnchorWaits = new Set<string>();
@@ -357,6 +359,7 @@ async function checkQueueThroughPolling(): Promise<void> {
         // An answer to a fetch sent before the current stream opened says
         // nothing about what changed after it, so it doesn't confirm the stream.
         const stream = sseSource;
+        const pushesBefore = { ...pushesReceived };
         const response = await getUserQueue();
         if (response) {
           if (response.status === 200 || response.status === 204) {
@@ -369,9 +372,16 @@ async function checkQueueThroughPolling(): Promise<void> {
               | undefined;
             const inAppMessages = data?.inAppMessages ?? [];
             const inboxMessages = data?.inboxMessages ?? [];
-            updateQueueLocalStore(inAppMessages);
+            // A push that landed while the fetch was out can be newer than this
+            // answer, so it stays. Pushes carry only the user's own queue, so
+            // broadcasts always come from the answer.
+            if (pushesReceived.queue === pushesBefore.queue) {
+              updateQueueLocalStore(inAppMessages);
+            }
             updateBroadcastsLocalStore(inAppMessages);
-            updateInboxMessagesLocalStore(inboxMessages);
+            if (pushesReceived.inbox === pushesBefore.inbox) {
+              updateInboxMessagesLocalStore(inboxMessages);
+            }
             confirmStream(stream);
           } else if (response.status === 304) {
             log('304 response, using local store.');
@@ -468,6 +478,7 @@ async function setupSSEQueueListener(): Promise<void> {
     try {
       const messages = JSON.parse(event.data);
       log('SSE message received');
+      pushesReceived.queue += 1;
       // Both stores take their key in this task, for the user checked above.
       await Promise.all([updateQueueLocalStore(messages), updateBroadcastsLocalStore(messages)]);
       await checkMessageQueue();
@@ -482,6 +493,7 @@ async function setupSSEQueueListener(): Promise<void> {
     try {
       const inboxMessages = JSON.parse(event.data);
       log('SSE inbox messages received');
+      pushesReceived.inbox += 1;
       await updateInboxMessagesLocalStore(inboxMessages);
     } catch (e) {
       log(`Failed to parse SSE inbox messages: ${e}`);
