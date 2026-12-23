@@ -513,10 +513,7 @@ export async function showTooltipComponent(message: GistMessage): Promise<boolea
   const handle = positionTooltip(tooltipElement, selector, position, {
     onDetach: () => {
       tooltipHandleMap.delete(instanceId);
-      const w = findElement(wrapperId);
-      if (w) {
-        w.parentNode?.removeChild(w);
-      }
+      wrapper.parentNode?.removeChild(wrapper);
     },
   });
 

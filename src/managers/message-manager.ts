@@ -85,7 +85,7 @@ interface GistEventData {
 
 const defaultSnoozeDurationInMinutes = 60;
 const PREVIEW_TOOLTIP_RETRY_MS = 1000;
-const pendingPreviewTooltipRetries = new Set<string>();
+const previewTooltipRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 const dismissingInstanceIds = new Set<string>();
 
@@ -332,11 +332,10 @@ async function showLoadedTooltip(message: GistMessage): Promise<boolean> {
 }
 
 function retryPreviewTooltip(instanceId: string): void {
-  if (pendingPreviewTooltipRetries.has(instanceId)) return;
-  pendingPreviewTooltipRetries.add(instanceId);
+  if (previewTooltipRetryTimers.has(instanceId)) return;
 
-  setTimeout(async () => {
-    pendingPreviewTooltipRetries.delete(instanceId);
+  const timer = setTimeout(async () => {
+    previewTooltipRetryTimers.delete(instanceId);
     const message = fetchMessageByInstanceId(instanceId);
     const awaitsPlacement =
       message &&
@@ -346,9 +345,16 @@ function retryPreviewTooltip(instanceId: string): void {
 
     if (await showLoadedTooltip(message)) {
       await finishShowingMessage(message, resolveMessageProperties(message));
-      updateMessageByInstanceId(instanceId, message);
     }
   }, PREVIEW_TOOLTIP_RETRY_MS);
+  previewTooltipRetryTimers.set(instanceId, timer);
+}
+
+// A reload ends in its own routeLoaded, which places the tooltip once the new
+// frame has rendered.
+function cancelPreviewTooltipRetry(instanceId: string): void {
+  clearTimeout(previewTooltipRetryTimers.get(instanceId));
+  previewTooltipRetryTimers.delete(instanceId);
 }
 
 async function finishShowingMessage(
@@ -827,6 +833,7 @@ async function reloadMessageWithNewDisplay(
 ): Promise<void> {
   message.isDisplayChange = true;
   message.renderStartTime = new Date().getTime();
+  cancelPreviewTooltipRetry(message.instanceId ?? '');
 
   const displayType = getCurrentDisplayType(message);
   const elementId = message.elementId || null;

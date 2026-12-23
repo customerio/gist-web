@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { showMessage, embedMessage, hideMessage, resetMessage } from './message-manager';
+import {
+  showMessage,
+  embedMessage,
+  hideMessage,
+  resetMessage,
+  applyMessageStepChange,
+} from './message-manager';
 import { rendererBaseUrl, rendererOrigin, warnOfFrameOnAnotherOrigin } from '../services/settings';
 import type { GistMessage } from '../types';
 
@@ -1561,15 +1567,16 @@ describe('message-manager', () => {
           expect(mockGist.messageShown).toHaveBeenCalledWith(message);
         });
 
-        it('places the tooltip once when the display changes while the target is still missing', async () => {
+        it('leaves placement to the reloaded frame when the display changes during the wait', async () => {
           const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
-
-          await dispatchRouteLoaded();
-          message.isDisplayChange = true;
           await dispatchRouteLoaded();
 
           addTargetElement('#late-target');
+          await applyMessageStepChange(message, null, undefined);
           await vi.advanceTimersByTimeAsync(1000);
+          expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+
+          await dispatchRouteLoaded();
           expect(mocks.showTooltipComponent).toHaveBeenCalledTimes(1);
         });
       });

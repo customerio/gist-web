@@ -578,6 +578,33 @@ describe('message-component-manager', () => {
       expect(mockCleanup).not.toHaveBeenCalled();
     });
 
+    it('keeps a reloaded tooltip when a placement of the frame it replaced finishes late', async () => {
+      let finishScroll: (targetReady: boolean) => void = () => {};
+      vi.mocked(ensureTargetInView).mockReturnValueOnce(
+        new Promise<boolean>((resolve) => (finishScroll = resolve))
+      );
+      vi.mocked(positionTooltip).mockImplementation((tooltipElement, _sel, _pos, options) => {
+        if (document.contains(tooltipElement)) return { cleanup: vi.fn(), reposition: vi.fn() };
+        options?.onDetach?.();
+        return null;
+      });
+
+      const replacedWrapper = setupTooltipWrapper('inst-1');
+      const message: GistMessage = {
+        messageId: 'msg-1',
+        instanceId: 'inst-1',
+        properties: { gist: { elementId: '#target-el' } },
+      };
+      const latePlacement = showTooltipComponent(message);
+
+      replacedWrapper.remove();
+      const reloadedWrapper = setupTooltipWrapper('inst-1');
+      finishScroll(true);
+
+      expect(await latePlacement).toBe(false);
+      expect(document.contains(reloadedWrapper)).toBe(true);
+    });
+
     it('returns false without calling positionTooltip when ensureTargetInView returns false', async () => {
       vi.mocked(ensureTargetInView).mockResolvedValue(false);
       setupTooltipWrapper('inst-1');
