@@ -12,7 +12,13 @@ import {
   isQueueFetchRequested,
   isRequestedQueueFetchHeld,
 } from './user-jwt-manager';
-import { showMessage, embedMessage, resetMessage } from './message-manager';
+import {
+  showMessage,
+  embedMessage,
+  resetMessage,
+  claimDismissal,
+  releaseDismissal,
+} from './message-manager';
 import { resolveMessageProperties } from './gist-properties-manager';
 import { positions } from './page-component-manager';
 import { clearKeyFromLocalStore, getKeyFromLocalStore } from '../utilities/local-storage';
@@ -20,6 +26,7 @@ import {
   updateBroadcastsLocalStore,
   extendBroadcastsLocalStore,
   getEligibleBroadcasts,
+  isMessageBroadcast,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
@@ -30,6 +37,8 @@ import {
   setMessageLoading,
   getSavedMessageState,
   isMessageSnoozed,
+  getStoredQueueIds,
+  clearMessageState,
 } from './message-user-queue-manager';
 import {
   updateInboxMessagesLocalStore,
@@ -160,6 +169,8 @@ export async function checkMessageQueue(): Promise<void> {
     return;
   }
 
+  await takeDownMessagesNoLongerQueued();
+
   const broadcastMessages = await getEligibleBroadcasts();
   const userMessages = await getMessagesFromLocalStore();
   const allMessages = broadcastMessages.concat(userMessages);
@@ -172,6 +183,32 @@ export async function checkMessageQueue(): Promise<void> {
   );
   for (const message of orderedMessages) {
     await handleMessage(message);
+  }
+}
+
+// A persistent message stays queued until it is dismissed, so one on screen
+// that the stored queue no longer holds was canceled, or dismissed in another tab
+// or on another device. A dismissal is logged where it happens, so this logs no
+// view and reports no dismissal. A preview's message is left alone: taking it
+// down would end the preview session.
+async function takeDownMessagesNoLongerQueued(): Promise<void> {
+  if (Gist.currentMessages.length === 0 || Gist.config.isPreviewSession) return;
+
+  const queuedIds = await getStoredQueueIds();
+  if (queuedIds === null) return;
+
+  for (const message of [...Gist.currentMessages]) {
+    const queueId = message.queueId;
+    if (!queueId || isMessageBroadcast(message) || queuedIds.has(queueId)) continue;
+    if (!resolveMessageProperties(message).persistent) continue;
+    if (!claimDismissal(message.instanceId)) continue;
+    try {
+      log(`Taking down message with queueId ${queueId}, it is no longer queued.`);
+      await resetMessage(message);
+      await clearMessageState(queueId);
+    } finally {
+      releaseDismissal(message.instanceId);
+    }
   }
 }
 
