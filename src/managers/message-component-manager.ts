@@ -471,7 +471,10 @@ export function applyTooltipAppearance(
   setTooltipColorScheme(instanceId, resolveRendererColorScheme(Gist.config?.colorScheme));
 }
 
-export async function showTooltipComponent(message: GistMessage): Promise<boolean> {
+export async function showTooltipComponent(
+  message: GistMessage,
+  { scrollToTarget = true }: { scrollToTarget?: boolean } = {}
+): Promise<boolean> {
   const instanceId = message.instanceId ?? '';
   const messageProperties = resolveMessageProperties(message);
   const wrapperId = `gist-tooltip-${instanceId}`;
@@ -502,8 +505,7 @@ export async function showTooltipComponent(message: GistMessage): Promise<boolea
 
   const position = (messageProperties.tooltipPosition || 'bottom') as TooltipPosition;
 
-  const targetReady = await ensureTargetInView(tooltipElement, selector, position);
-  if (!targetReady) {
+  if (scrollToTarget && !(await ensureTargetInView(tooltipElement, selector, position))) {
     log(
       `Tooltip for instance ${instanceId} skipped: target "${selector}" is off-screen and cannot be scrolled into a valid position`
     );
@@ -513,10 +515,7 @@ export async function showTooltipComponent(message: GistMessage): Promise<boolea
   const handle = positionTooltip(tooltipElement, selector, position, {
     onDetach: () => {
       tooltipHandleMap.delete(instanceId);
-      const w = findElement(wrapperId);
-      if (w) {
-        w.parentNode?.removeChild(w);
-      }
+      wrapper.parentNode?.removeChild(wrapper);
     },
   });
 

@@ -578,6 +578,32 @@ describe('message-component-manager', () => {
       expect(mockCleanup).not.toHaveBeenCalled();
     });
 
+    it('keeps a reloaded tooltip when a placement of the frame it replaced finishes late', async () => {
+      let finishScroll: (targetReady: boolean) => void = () => {};
+      vi.mocked(ensureTargetInView).mockReturnValueOnce(
+        new Promise<boolean>((resolve) => (finishScroll = resolve))
+      );
+      vi.mocked(positionTooltip).mockImplementationOnce((_el, _sel, _pos, options) => {
+        options?.onDetach?.();
+        return null;
+      });
+
+      const replacedWrapper = setupTooltipWrapper('inst-1');
+      const message: GistMessage = {
+        messageId: 'msg-1',
+        instanceId: 'inst-1',
+        properties: { gist: { elementId: '#target-el' } },
+      };
+      const latePlacement = showTooltipComponent(message);
+
+      replacedWrapper.remove();
+      const reloadedWrapper = setupTooltipWrapper('inst-1');
+      finishScroll(true);
+
+      expect(await latePlacement).toBe(false);
+      expect(document.contains(reloadedWrapper)).toBe(true);
+    });
+
     it('returns false without calling positionTooltip when ensureTargetInView returns false', async () => {
       vi.mocked(ensureTargetInView).mockResolvedValue(false);
       setupTooltipWrapper('inst-1');
@@ -592,6 +618,21 @@ describe('message-component-manager', () => {
       expect(result).toBe(false);
       expect(ensureTargetInView).toHaveBeenCalled();
       expect(positionTooltip).not.toHaveBeenCalled();
+    });
+
+    it('positions the tooltip without scrolling to its target when asked not to scroll', async () => {
+      vi.mocked(positionTooltip).mockReturnValue({ cleanup: vi.fn(), reposition: vi.fn() });
+      setupTooltipWrapper('inst-1');
+      const message: GistMessage = {
+        messageId: 'msg-1',
+        instanceId: 'inst-1',
+        properties: { gist: { elementId: '#target-el' } },
+      };
+
+      const result = await showTooltipComponent(message, { scrollToTarget: false });
+
+      expect(result).toBe(true);
+      expect(ensureTargetInView).not.toHaveBeenCalled();
     });
 
     it('proceeds to positionTooltip when ensureTargetInView returns true', async () => {
