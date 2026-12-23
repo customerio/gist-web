@@ -595,4 +595,21 @@ describe('the stored queue, end to end', () => {
     expect(queueCalls()).toHaveLength(2);
     expect(onScreen()).toEqual(['queue-1']);
   });
+
+  it("leaves a preview's persistent message on screen when the preview's queue no longer holds it", async () => {
+    window.history.replaceState({}, '', '/?cioPreviewId=preview-1');
+    queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600), queueOf([], 600));
+    try {
+      await Gist.setup({ siteId: 'site-1', env: 'prod' });
+      await advance(100);
+      await expectOnScreen(['queue-1']);
+
+      await advance(11 * MINUTE);
+
+      expect(queueCalls()).toHaveLength(2);
+      expect(onScreen()).toEqual(['queue-1']);
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
 });

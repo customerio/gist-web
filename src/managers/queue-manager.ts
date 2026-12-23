@@ -26,6 +26,7 @@ import {
   updateBroadcastsLocalStore,
   extendBroadcastsLocalStore,
   getEligibleBroadcasts,
+  isMessageBroadcast,
   isShowAlwaysBroadcast,
 } from './message-broadcast-manager';
 import {
@@ -63,9 +64,6 @@ let sseSource: EventSource | null = null;
 let streamQueueConfirmed = false;
 // How many pushes have arrived, so a fetch can tell that one landed while it was out.
 const pushesReceived = { queue: 0, inbox: 0 };
-// The queueIds this page showed from the user queue. Previews, broadcasts and
-// messages the site shows itself are never in that queue.
-const shownFromUserQueue = new Set<string>();
 
 const CONTINUATION_ANCHOR_WAIT_MS = 10000;
 const pendingAnchorWaits = new Set<string>();
@@ -184,31 +182,28 @@ export async function checkMessageQueue(): Promise<void> {
       (b as GistMessage & { priority: number }).priority
   );
   for (const message of orderedMessages) {
-    const shown = await handleMessage(message);
-    if (shown && message.queueId && userMessages.includes(message)) {
-      shownFromUserQueue.add(message.queueId);
-    }
+    await handleMessage(message);
   }
 }
 
 // A persistent message stays queued until it is dismissed, so one on screen
 // that the stored queue no longer holds was pulled: canceled, or dismissed in
 // another tab or on another device. Gist already dropped it, so this logs no
-// view and reports no dismissal.
+// view and reports no dismissal. A preview's message is left alone: taking it
+// down would end the preview session.
 async function takeDownMessagesNoLongerQueued(): Promise<void> {
-  if (shownFromUserQueue.size === 0) return;
+  if (Gist.currentMessages.length === 0 || Gist.config.isPreviewSession) return;
 
   const queuedIds = await getStoredQueueIds();
   if (queuedIds === null) return;
 
   for (const message of [...Gist.currentMessages]) {
     const queueId = message.queueId;
-    if (!queueId || !shownFromUserQueue.has(queueId) || queuedIds.has(queueId)) continue;
+    if (!queueId || isMessageBroadcast(message) || queuedIds.has(queueId)) continue;
     if (!resolveMessageProperties(message).persistent) continue;
     if (!claimDismissal(message.instanceId)) continue;
     try {
       log(`Taking down message with queueId ${queueId}, it is no longer queued.`);
-      shownFromUserQueue.delete(queueId);
       await resetMessage(message);
       await clearMessageState(queueId);
     } finally {
