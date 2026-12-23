@@ -1548,12 +1548,14 @@ describe('message-manager', () => {
           addTargetElement('#late-target');
           await vi.advanceTimersByTimeAsync(1000);
 
-          expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+          expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message, {
+            scrollToTarget: true,
+          });
           expect(mockGist.messageShown).toHaveBeenCalledTimes(1);
           expect(mockGist.messageShown).toHaveBeenCalledWith(message);
         });
 
-        it('retries a target that is on the page but cannot be positioned yet', async () => {
+        it('retries a target that is on the page but cannot be positioned yet, without scrolling to it again', async () => {
           const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
           addTargetElement('#late-target');
           vi.mocked(mocks.showTooltipComponent).mockResolvedValueOnce(false);
@@ -1562,8 +1564,15 @@ describe('message-manager', () => {
           expect(mockGist.messageShown).not.toHaveBeenCalled();
           expect(mockGist.messageError).not.toHaveBeenCalled();
 
+          expect(mocks.showTooltipComponent).toHaveBeenLastCalledWith(message, {
+            scrollToTarget: true,
+          });
+
           await vi.advanceTimersByTimeAsync(1000);
           expect(mocks.showTooltipComponent).toHaveBeenCalledTimes(2);
+          expect(mocks.showTooltipComponent).toHaveBeenLastCalledWith(message, {
+            scrollToTarget: false,
+          });
           expect(mockGist.messageShown).toHaveBeenCalledWith(message);
         });
 

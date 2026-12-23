@@ -620,6 +620,21 @@ describe('message-component-manager', () => {
       expect(positionTooltip).not.toHaveBeenCalled();
     });
 
+    it('positions the tooltip without scrolling to its target when asked not to scroll', async () => {
+      vi.mocked(positionTooltip).mockReturnValue({ cleanup: vi.fn(), reposition: vi.fn() });
+      setupTooltipWrapper('inst-1');
+      const message: GistMessage = {
+        messageId: 'msg-1',
+        instanceId: 'inst-1',
+        properties: { gist: { elementId: '#target-el' } },
+      };
+
+      const result = await showTooltipComponent(message, { scrollToTarget: false });
+
+      expect(result).toBe(true);
+      expect(ensureTargetInView).not.toHaveBeenCalled();
+    });
+
     it('proceeds to positionTooltip when ensureTargetInView returns true', async () => {
       vi.mocked(ensureTargetInView).mockResolvedValue(true);
       vi.mocked(positionTooltip).mockReturnValue({ cleanup: vi.fn(), reposition: vi.fn() });

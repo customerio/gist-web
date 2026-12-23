@@ -299,25 +299,26 @@ function resetEmbedState(message: GistMessage): void {
   }
 }
 
-async function placeTooltip(message: GistMessage): Promise<boolean> {
+function tooltipTargetExists(message: GistMessage): boolean {
   const targetSelector =
     (message.properties?.gist?.elementId as string | undefined) || message.elementId;
-  if (!targetSelector || !findElement(targetSelector)) {
-    log(`Tooltip target not found for "${targetSelector}"`);
-    return false;
-  }
-  return showTooltipComponent(message);
+  if (targetSelector && findElement(targetSelector)) return true;
+  log(`Tooltip target not found for "${targetSelector}"`);
+  return false;
 }
 
 // A real session that can't place a tooltip errors out, and the queue shows the
 // message again on its next check. A live preview keeps the message loaded for
 // the preview bar, so the queue skips it and placement is retried here.
-async function showLoadedTooltip(message: GistMessage): Promise<boolean> {
-  if (await placeTooltip(message)) return true;
+async function showLoadedTooltip(message: GistMessage, scrollToTarget = true): Promise<boolean> {
+  const targetExists = tooltipTargetExists(message);
+  if (targetExists && (await showTooltipComponent(message, { scrollToTarget }))) return true;
 
   if (Gist.config.isPreviewSession && message.properties?.gist?.livePreview) {
     log(`Preview: tooltip not placed, preview bar will remain active`);
-    retryPreviewTooltip(message.instanceId ?? '');
+    // Only the first attempt that finds the target scrolls to it, so retries
+    // don't keep pulling the page back.
+    retryPreviewTooltip(message.instanceId ?? '', scrollToTarget && !targetExists);
     return false;
   }
   Gist.messageError(message);
@@ -327,7 +328,7 @@ async function showLoadedTooltip(message: GistMessage): Promise<boolean> {
   return false;
 }
 
-function retryPreviewTooltip(instanceId: string): void {
+function retryPreviewTooltip(instanceId: string, scrollToTarget: boolean): void {
   if (previewTooltipRetryTimers.has(instanceId)) return;
 
   const timer = setTimeout(async () => {
@@ -339,7 +340,7 @@ function retryPreviewTooltip(instanceId: string): void {
       (message.firstLoad || message.isDisplayChange);
     if (!awaitsPlacement) return;
 
-    if (await showLoadedTooltip(message)) {
+    if (await showLoadedTooltip(message, scrollToTarget)) {
       updatePreviewBarMessage(message);
       await finishShowingMessage(message, resolveMessageProperties(message));
     }
