@@ -557,6 +557,8 @@ describe('the stored queue, end to end', () => {
     // The message is canceled between the 304 and the last fetch.
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600), notModified(600), queueOf([], 600));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    const dismissed = vi.fn();
+    Gist.events.on('messageDismissed', dismissed);
     await advance(100);
     await expectOnScreen(['queue-1']);
 
@@ -568,6 +570,10 @@ describe('the stored queue, end to end', () => {
     expect(queueCalls()).toHaveLength(3);
     await expectOnScreen([]);
     expect(document.querySelector('#gist-embed-message')).toBeNull();
+    // Gist already dropped the message, so the site hears of no dismissal and
+    // Gist of no view.
+    expect(dismissed).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/api/v1/logs/'))).toBe(false);
   });
 
   it('leaves a persistent message on screen when a 304 finds the stored queue lapsed', async () => {
