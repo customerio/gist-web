@@ -24,6 +24,10 @@ const BROADCAST = {
 const NEW_MESSAGE = { ...MESSAGE, messageId: 'message-2', queueId: 'queue-2' };
 const NEW_BROADCAST = { ...BROADCAST, messageId: 'broadcast-2', queueId: 'broadcast-queue-2' };
 const INBOX_MESSAGE = { messageId: 'inbox-1', queueId: 'inbox-queue-1', opened: false };
+const PERSISTENT_MESSAGE = {
+  ...MESSAGE,
+  properties: { gist: { position: 'center', persistent: true } },
+};
 
 const EVERYTHING = {
   inApp: ['queue-1'],
@@ -63,6 +67,15 @@ function queue(
     });
 }
 
+// A user queue holding only `inAppMessages`.
+function queueOf(inAppMessages: unknown[], intervalSeconds: number): () => Response {
+  return () =>
+    new Response(JSON.stringify({ inAppMessages, inboxMessages: [] }), {
+      status: 200,
+      headers: { ...JSON_TYPE, ...pollingHeaders(intervalSeconds, false) },
+    });
+}
+
 // What Gist answers while its read flag holds this browser: no body and no
 // content type.
 function notModified(intervalSeconds: number, useSse = false): () => Response {
@@ -95,6 +108,13 @@ class FakeEventSource {
   }
 }
 
+const onScreen = () => Gist.currentMessages.map((message) => message.queueId);
+
+// The queue loop hashes the user token with WebCrypto between an answer and the
+// screen, which settles outside the fake clock, so the screen is polled.
+async function expectOnScreen(queueIds: string[]): Promise<void> {
+  await vi.waitFor(() => expect(onScreen()).toEqual(queueIds));
+}
 const queueCalls = () => fetchMock.mock.calls.filter(([url]) => url.includes(QUEUE_PATH));
 
 async function advance(ms: number): Promise<void> {
@@ -531,5 +551,48 @@ describe('the stored queue, end to end', () => {
     await advance(65 * MINUTE);
     expect(queueCalls()).toHaveLength(3);
     expect(await storedQueueIds()).toEqual(EVERYTHING);
+  });
+
+  it('takes down a persistent message on screen once Gist answers without it', async () => {
+    // The message is canceled between the 304 and the last fetch.
+    queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600), notModified(600), queueOf([], 600));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+    await expectOnScreen(['queue-1']);
+
+    await advance(11 * MINUTE);
+    expect(queueCalls()).toHaveLength(2);
+    expect(onScreen()).toEqual(['queue-1']);
+
+    await advance(11 * MINUTE);
+    expect(queueCalls()).toHaveLength(3);
+    await expectOnScreen([]);
+    expect(document.querySelector('#gist-embed-message')).toBeNull();
+  });
+
+  it('leaves a persistent message on screen when a 304 finds the stored queue lapsed', async () => {
+    // Gist asks for each fetch 65 minutes out, past the stored copy's hour.
+    queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 65 * 60), notModified(65 * 60));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+    await expectOnScreen(['queue-1']);
+
+    await advance(66 * MINUTE);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect((await storedQueueIds()).inApp).toEqual([]);
+    expect(onScreen()).toEqual(['queue-1']);
+  });
+
+  it('leaves a message that is not persistent on screen, since showing it takes it off the queue', async () => {
+    queueAnswers.push(queueOf([MESSAGE], 600), queueOf([], 600));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+    await expectOnScreen(['queue-1']);
+
+    await advance(11 * MINUTE);
+
+    expect(queueCalls()).toHaveLength(2);
+    expect(onScreen()).toEqual(['queue-1']);
   });
 });
