@@ -299,26 +299,28 @@ function resetEmbedState(message: GistMessage): void {
   }
 }
 
-function tooltipTargetExists(message: GistMessage): boolean {
+function findTooltipTarget(message: GistMessage): HTMLElement | null {
   const targetSelector =
     (message.properties?.gist?.elementId as string | undefined) || message.elementId;
-  if (targetSelector && findElement(targetSelector)) return true;
-  log(`Tooltip target not found for "${targetSelector}"`);
-  return false;
+  const target = targetSelector ? findElement(targetSelector) : null;
+  if (!target) log(`Tooltip target not found for "${targetSelector}"`);
+  return target;
 }
 
 // A real session that can't place a tooltip errors out, and the queue shows the
 // message again on its next check. A live preview keeps the message loaded for
 // the preview bar, so the queue skips it and placement is retried here.
 async function showLoadedTooltip(message: GistMessage, scrollToTarget = true): Promise<boolean> {
-  const targetExists = tooltipTargetExists(message);
-  if (targetExists && (await showTooltipComponent(message, { scrollToTarget }))) return true;
+  const target = findTooltipTarget(message);
+  const targetIsRendered = !!target && target.getClientRects().length > 0;
+  if (target && (await showTooltipComponent(message, { scrollToTarget }))) return true;
 
   if (Gist.config.isPreviewSession && message.properties?.gist?.livePreview) {
     log(`Preview: tooltip not placed, preview bar will remain active`);
-    // Only the first attempt that finds the target scrolls to it, so retries
-    // don't keep pulling the page back.
-    retryPreviewTooltip(message.instanceId ?? '', scrollToTarget && !targetExists);
+    // Only the first attempt that can scroll to the target does, so retries
+    // don't keep pulling the page back. A target that isn't rendered yet can't
+    // be scrolled to.
+    retryPreviewTooltip(message.instanceId ?? '', scrollToTarget && !targetIsRendered);
     return false;
   }
   Gist.messageError(message);
