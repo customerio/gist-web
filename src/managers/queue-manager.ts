@@ -187,8 +187,8 @@ export async function checkMessageQueue(): Promise<void> {
 }
 
 // A persistent message stays queued until it is dismissed, so one on screen
-// that the stored queue no longer holds was pulled: canceled, or dismissed in
-// another tab or on another device. Gist already dropped it, so this logs no
+// that the stored queue no longer holds was canceled, or dismissed in another tab
+// or on another device. A dismissal is logged where it happens, so this logs no
 // view and reports no dismissal. A preview's message is left alone: taking it
 // down would end the preview session.
 async function takeDownMessagesNoLongerQueued(): Promise<void> {
