@@ -576,6 +576,22 @@ describe('the stored queue, end to end', () => {
     expect(fetchMock.mock.calls.some(([url]) => url.includes('/api/v1/logs/'))).toBe(false);
   });
 
+  it('takes down a persistent message dismissed in another tab when the visitor returns to this one', async () => {
+    queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600));
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+    await expectOnScreen(['queue-1']);
+
+    // What the other tab's dismissal leaves in storage; the stored queue still
+    // lists the message until the next answer from Gist.
+    const { setKeyToLocalStore } = await import('./utilities/local-storage');
+    setKeyToLocalStore(`gist.web.message.user.${await sha256Hex('user-1')}.seen`, ['queue-1']);
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    await expectOnScreen([]);
+    expect(queueCalls()).toHaveLength(1);
+  });
+
   it('leaves a persistent message on screen when a 304 finds the stored queue lapsed', async () => {
     // Gist asks for each fetch 65 minutes out, past the stored copy's hour.
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 65 * 60), notModified(65 * 60));
