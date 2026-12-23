@@ -583,8 +583,7 @@ describe('message-component-manager', () => {
       vi.mocked(ensureTargetInView).mockReturnValueOnce(
         new Promise<boolean>((resolve) => (finishScroll = resolve))
       );
-      vi.mocked(positionTooltip).mockImplementation((tooltipElement, _sel, _pos, options) => {
-        if (document.contains(tooltipElement)) return { cleanup: vi.fn(), reposition: vi.fn() };
+      vi.mocked(positionTooltip).mockImplementationOnce((_el, _sel, _pos, options) => {
         options?.onDetach?.();
         return null;
       });

@@ -340,6 +340,7 @@ function retryPreviewTooltip(instanceId: string): void {
     if (!awaitsPlacement) return;
 
     if (await showLoadedTooltip(message)) {
+      updatePreviewBarMessage(message);
       await finishShowingMessage(message, resolveMessageProperties(message));
     }
   }, PREVIEW_TOOLTIP_RETRY_MS);
