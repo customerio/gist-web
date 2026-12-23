@@ -1461,65 +1461,25 @@ describe('message-manager', () => {
         expect(message.firstLoad).toBe(false);
       });
 
-      it('keeps message alive in live preview when tooltip target is gone on routeLoaded', async () => {
-        const { fetchMessageByInstanceId, getCurrentDisplayType } =
-          await import('../utilities/message-utils');
-        const { resolveMessageProperties } = await import('./gist-properties-manager');
-        const { updatePreviewBarMessage } = await import('./preview-bar-manager');
-        const mocks = await import('./message-component-manager');
-
-        vi.mocked(resolveMessageProperties).mockReturnValue(tooltipProperties('#missing-target'));
-
-        mockGist.config.isPreviewSession = true;
-
-        const message: GistMessage = {
-          messageId: 'tooltip-preview-route',
-          tooltipPosition: 'bottom',
-          elementId: '#missing-target',
-          firstLoad: true,
-          properties: {
-            gist: {
-              elementId: '#missing-target',
-              tooltipPosition: 'bottom',
-              livePreview: true,
-            },
-          },
-        };
-
-        vi.mocked(getCurrentDisplayType).mockReturnValue('tooltip');
-        await showMessage(message);
-        vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
-
-        const event = new MessageEvent('message', {
-          data: {
-            gist: {
-              method: 'routeLoaded',
-              instanceId: message.instanceId,
-              parameters: { route: '/step-1' },
-            },
-          },
-          origin: 'https://renderer.test',
+      describe('live preview tooltip that cannot be placed yet', () => {
+        beforeEach(() => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         });
-        window.dispatchEvent(event);
-        await vi.dynamicImportSettled();
 
-        expect(updatePreviewBarMessage).toHaveBeenCalledWith(
-          expect.objectContaining({ messageId: 'tooltip-preview-route' })
-        );
-        expect(mockGist.messageError).not.toHaveBeenCalled();
-        expect(mocks.hideTooltipComponent).not.toHaveBeenCalled();
-        expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
-        expect(mockGist.currentMessages).toContain(message);
-      });
+        afterEach(async () => {
+          const { fetchMessageByInstanceId } = await import('../utilities/message-utils');
+          vi.mocked(fetchMessageByInstanceId).mockReset();
+          await vi.advanceTimersByTimeAsync(1000);
+          vi.useRealTimers();
+        });
 
-      describe('live preview tooltip whose target renders late', () => {
-        async function loadPreviewTooltipWithMissingTarget() {
-          const { fetchMessageByInstanceId, getCurrentDisplayType } =
-            await import('../utilities/message-utils');
+        async function loadPreviewTooltip() {
+          const { fetchMessageByInstanceId } = await import('../utilities/message-utils');
           const { resolveMessageProperties } = await import('./gist-properties-manager');
           const mocks = await import('./message-component-manager');
 
           vi.mocked(resolveMessageProperties).mockReturnValue(tooltipProperties('#late-target'));
+          vi.mocked(mocks.showTooltipComponent).mockResolvedValue(true);
 
           mockGist.config.isPreviewSession = true;
 
@@ -1537,7 +1497,6 @@ describe('message-manager', () => {
             },
           };
 
-          vi.mocked(getCurrentDisplayType).mockReturnValue('tooltip');
           await showMessage(message);
           vi.mocked(fetchMessageByInstanceId).mockReturnValue(message);
 
@@ -1560,49 +1519,57 @@ describe('message-manager', () => {
           return { message, mocks, dispatchRouteLoaded };
         }
 
-        async function renderLateTarget(): Promise<void> {
-          addTargetElement('#late-target');
-          await new Promise((r) => setTimeout(r, 0));
-        }
-
-        it('shows the tooltip once its missing target renders', async () => {
-          const { message, mocks, dispatchRouteLoaded } =
-            await loadPreviewTooltipWithMissingTarget();
+        it('keeps the message loaded for the preview bar while its target is missing', async () => {
+          const { updatePreviewBarMessage } = await import('./preview-bar-manager');
+          const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
 
           await dispatchRouteLoaded();
-          expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
 
-          await renderLateTarget();
-          expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+          expect(updatePreviewBarMessage).toHaveBeenCalledWith(message);
+          expect(mockGist.messageError).not.toHaveBeenCalled();
+          expect(mocks.hideTooltipComponent).not.toHaveBeenCalled();
+          expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+          expect(mockGist.currentMessages).toContain(message);
         });
 
-        it('keeps waiting for the target for as long as the message stays loaded', async () => {
-          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-          try {
-            const { message, mocks, dispatchRouteLoaded } =
-              await loadPreviewTooltipWithMissingTarget();
-            await dispatchRouteLoaded();
+        it('shows the tooltip and reports it shown once its missing target renders, however late', async () => {
+          const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
+          await dispatchRouteLoaded();
 
-            await vi.advanceTimersByTimeAsync(25_000);
-            expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(25_000);
+          expect(mocks.showTooltipComponent).not.toHaveBeenCalled();
 
-            addTargetElement('#late-target');
-            await vi.advanceTimersByTimeAsync(0);
-            expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
-          } finally {
-            vi.useRealTimers();
-          }
+          addTargetElement('#late-target');
+          await vi.advanceTimersByTimeAsync(1000);
+
+          expect(mocks.showTooltipComponent).toHaveBeenCalledWith(message);
+          expect(mockGist.messageShown).toHaveBeenCalledTimes(1);
+          expect(mockGist.messageShown).toHaveBeenCalledWith(message);
+        });
+
+        it('retries a target that is on the page but cannot be positioned yet', async () => {
+          const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
+          addTargetElement('#late-target');
+          vi.mocked(mocks.showTooltipComponent).mockResolvedValueOnce(false);
+
+          await dispatchRouteLoaded();
+          expect(mockGist.messageShown).not.toHaveBeenCalled();
+          expect(mockGist.messageError).not.toHaveBeenCalled();
+
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(mocks.showTooltipComponent).toHaveBeenCalledTimes(2);
+          expect(mockGist.messageShown).toHaveBeenCalledWith(message);
         });
 
         it('places the tooltip once when the display changes while the target is still missing', async () => {
-          const { message, mocks, dispatchRouteLoaded } =
-            await loadPreviewTooltipWithMissingTarget();
+          const { message, mocks, dispatchRouteLoaded } = await loadPreviewTooltip();
 
           await dispatchRouteLoaded();
           message.isDisplayChange = true;
           await dispatchRouteLoaded();
 
-          await renderLateTarget();
+          addTargetElement('#late-target');
+          await vi.advanceTimersByTimeAsync(1000);
           expect(mocks.showTooltipComponent).toHaveBeenCalledTimes(1);
         });
       });

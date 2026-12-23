@@ -28,7 +28,7 @@ import {
   applyTooltipAppearance,
 } from './message-component-manager';
 import { resolveMessageProperties } from './gist-properties-manager';
-import { findElement, waitForElement } from '../utilities/dom';
+import { findElement } from '../utilities/dom';
 import { positions, addPageElement } from './page-component-manager';
 import { getAllCustomAttributes } from './custom-attribute-manager';
 import { checkMessageQueue } from './queue-manager';
@@ -84,8 +84,8 @@ interface GistEventData {
 }
 
 const defaultSnoozeDurationInMinutes = 60;
-const PREVIEW_TARGET_RECHECK_MS = 10000;
-const pendingPreviewTargetWaits = new Set<string>();
+const PREVIEW_TOOLTIP_RETRY_MS = 1000;
+const pendingPreviewTooltipRetries = new Set<string>();
 
 const dismissingInstanceIds = new Set<string>();
 
@@ -299,35 +299,81 @@ function resetEmbedState(message: GistMessage): void {
   }
 }
 
-function tooltipTargetSelector(message: GistMessage): string | undefined {
-  return (
-    (message.properties?.gist?.elementId as string | undefined) || message.elementId || undefined
-  );
+async function placeTooltip(message: GistMessage): Promise<boolean> {
+  const targetSelector =
+    (message.properties?.gist?.elementId as string | undefined) || message.elementId;
+  if (!targetSelector || !findElement(targetSelector)) {
+    log(`Tooltip target not found for "${targetSelector}"`);
+    return false;
+  }
+  if (!(await showTooltipComponent(message))) {
+    log(`Tooltip positioning failed for "${targetSelector}"`);
+    return false;
+  }
+  return true;
 }
 
-// A real session retries a missing target through the queue. A live preview
-// keeps the message loaded for the preview bar, so nothing retries it and the
-// tooltip waits for its target here, for as long as the message still wants it.
-function showPreviewTooltipWhenTargetRenders(instanceId: string, targetSelector: string): void {
-  const waitKey = `${instanceId}:${targetSelector}`;
-  if (pendingPreviewTargetWaits.has(waitKey)) return;
-  pendingPreviewTargetWaits.add(waitKey);
+// A real session that can't place a tooltip errors out, and the queue shows the
+// message again on its next check. A live preview keeps the message loaded for
+// the preview bar, so the queue skips it and placement is retried here.
+async function showLoadedTooltip(message: GistMessage): Promise<boolean> {
+  if (await placeTooltip(message)) return true;
 
-  void waitForElement(targetSelector, PREVIEW_TARGET_RECHECK_MS).then(async (target) => {
-    pendingPreviewTargetWaits.delete(waitKey);
+  if (Gist.config.isPreviewSession && message.properties?.gist?.livePreview) {
+    log(`Preview: tooltip not placed, preview bar will remain active`);
+    retryPreviewTooltip(message.instanceId ?? '');
+    return false;
+  }
+  Gist.messageError(message);
+  message.firstLoad = false;
+  message.isDisplayChange = false;
+  resetTooltipState(message);
+  return false;
+}
+
+function retryPreviewTooltip(instanceId: string): void {
+  if (pendingPreviewTooltipRetries.has(instanceId)) return;
+  pendingPreviewTooltipRetries.add(instanceId);
+
+  setTimeout(async () => {
+    pendingPreviewTooltipRetries.delete(instanceId);
     const message = fetchMessageByInstanceId(instanceId);
-    const stillWantsTarget =
+    const awaitsPlacement =
       message &&
       getCurrentDisplayType(message) === 'tooltip' &&
-      tooltipTargetSelector(message) === targetSelector;
-    if (!stillWantsTarget) return;
+      (message.firstLoad || message.isDisplayChange);
+    if (!awaitsPlacement) return;
 
-    if (target) {
-      await showTooltipComponent(message);
-    } else {
-      showPreviewTooltipWhenTargetRenders(instanceId, targetSelector);
+    if (await showLoadedTooltip(message)) {
+      await finishShowingMessage(message, resolveMessageProperties(message));
+      updateMessageByInstanceId(instanceId, message);
     }
-  });
+  }, PREVIEW_TOOLTIP_RETRY_MS);
+}
+
+async function finishShowingMessage(
+  message: GistMessage,
+  messageProperties: ReturnType<typeof resolveMessageProperties>
+): Promise<void> {
+  if (message.firstLoad && !message.isDisplayChange) {
+    Gist.messageShown(message);
+    if (messageProperties.isEmbed) {
+      // An embed has no queue entry to log against, and its metrics are
+      // reported by the analytics layer listening to messageShown. The
+      // view log stays available for hosts that ask for it.
+      recordEmbedShown(message);
+      if (messageProperties.embedLogView) {
+        await reportMessageView(message);
+      }
+    } else if (messageProperties.persistent) {
+      log(`Persistent message shown, skipping logging view`);
+    } else {
+      await reportMessageView(message);
+    }
+  }
+
+  message.firstLoad = false;
+  message.isDisplayChange = false;
 }
 
 function resetTooltipState(message: GistMessage): void {
@@ -555,77 +601,14 @@ async function handleGistEvents(e: MessageEvent): Promise<void> {
           const displayType = getCurrentDisplayType(currentMessage);
 
           if (displayType === 'tooltip') {
-            const targetSelector = tooltipTargetSelector(currentMessage);
-            const targetFound = !!targetSelector && !!findElement(targetSelector);
-            if (!targetFound) {
-              const isLivePreview =
-                Gist.config.isPreviewSession && currentMessage.properties?.gist?.livePreview;
-              if (isLivePreview) {
-                log(
-                  `Preview: tooltip target "${targetSelector}" not found, preview bar will show element picker`
-                );
-                currentMessage.firstLoad = false;
-                currentMessage.isDisplayChange = false;
-                if (targetSelector) {
-                  showPreviewTooltipWhenTargetRenders(currentInstanceId, targetSelector);
-                }
-                break;
-              }
-              log(
-                `Tooltip target not found for "${targetSelector}", emitting error and skipping display`
-              );
-              Gist.messageError(currentMessage);
-              currentMessage.firstLoad = false;
-              currentMessage.isDisplayChange = false;
-              resetTooltipState(currentMessage);
-              break;
-            }
-            const tooltipVisible = await showTooltipComponent(currentMessage);
-            if (!tooltipVisible) {
-              const isLivePreview =
-                Gist.config.isPreviewSession && currentMessage.properties?.gist?.livePreview;
-              if (isLivePreview) {
-                log(
-                  `Preview: tooltip positioning failed for "${targetSelector}", preview bar will remain active`
-                );
-                currentMessage.firstLoad = false;
-                currentMessage.isDisplayChange = false;
-                break;
-              }
-              log(
-                `Tooltip positioning failed for "${targetSelector}", emitting error and cleaning up`
-              );
-              Gist.messageError(currentMessage);
-              currentMessage.firstLoad = false;
-              currentMessage.isDisplayChange = false;
-              resetTooltipState(currentMessage);
-              break;
-            }
+            if (!(await showLoadedTooltip(currentMessage))) break;
           } else if (currentMessage.overlay) {
             showOverlayComponent(currentMessage);
           } else {
             showEmbedComponent(currentMessage.elementId!);
           }
 
-          if (currentMessage.firstLoad && !currentMessage.isDisplayChange) {
-            Gist.messageShown(currentMessage);
-            if (messageProperties.isEmbed) {
-              // An embed has no queue entry to log against, and its metrics are
-              // reported by the analytics layer listening to messageShown. The
-              // view log stays available for hosts that ask for it.
-              recordEmbedShown(currentMessage);
-              if (messageProperties.embedLogView) {
-                await reportMessageView(currentMessage);
-              }
-            } else if (messageProperties.persistent) {
-              log(`Persistent message shown, skipping logging view`);
-            } else {
-              await reportMessageView(currentMessage);
-            }
-          }
-
-          currentMessage.firstLoad = false;
-          currentMessage.isDisplayChange = false;
+          await finishShowingMessage(currentMessage, messageProperties);
         }
         updateMessageByInstanceId(currentInstanceId, currentMessage);
         break;
