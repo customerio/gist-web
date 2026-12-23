@@ -306,11 +306,7 @@ async function placeTooltip(message: GistMessage): Promise<boolean> {
     log(`Tooltip target not found for "${targetSelector}"`);
     return false;
   }
-  if (!(await showTooltipComponent(message))) {
-    log(`Tooltip positioning failed for "${targetSelector}"`);
-    return false;
-  }
-  return true;
+  return showTooltipComponent(message);
 }
 
 // A real session that can't place a tooltip errors out, and the queue shows the
