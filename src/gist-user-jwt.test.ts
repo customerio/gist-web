@@ -180,9 +180,8 @@ function sha256(data: BufferSource): ArrayBuffer {
   return Uint8Array.from(digest).buffer;
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 function onRejected(listener: (event: unknown) => void = () => {}) {
@@ -269,8 +268,8 @@ describe('the user JWT, end to end', () => {
     await setup();
     await advance(100);
 
-    expect(localStorage.getItem(`gist.web.message.user.${await sha256Hex(ALICE)}`)).not.toBeNull();
-    expect(localStorage.getItem(`gist.web.message.user.${await sha256Hex('user-1')}`)).toBeNull();
+    expect(localStorage.getItem(`gist.web.message.user.${sha256Hex(ALICE)}`)).not.toBeNull();
+    expect(localStorage.getItem(`gist.web.message.user.${sha256Hex('user-1')}`)).toBeNull();
   });
 
   describe('signing in', () => {

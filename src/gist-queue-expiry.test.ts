@@ -152,9 +152,8 @@ function sha256(data: BufferSource): ArrayBuffer {
   return Uint8Array.from(digest).buffer;
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 // The user queue, broadcasts and inbox gist-web holds for the visitor, read the
@@ -337,7 +336,7 @@ describe('the stored queue, end to end', () => {
       notModified(600, true),
       queue(600, true)
     );
-    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+    localStorage.removeItem(`gist.web.inbox.messages.${sha256Hex('user-1')}`);
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
     expect((await storedQueueIds()).inbox).toEqual([]);
@@ -356,7 +355,7 @@ describe('the stored queue, end to end', () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true), queue(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
-    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+    localStorage.removeItem(`gist.web.inbox.messages.${sha256Hex('user-1')}`);
 
     for (let elapsed = 0; elapsed < 11 * MINUTE; elapsed += 30_000) {
       stream.emit('heartbeat');
@@ -376,7 +375,7 @@ describe('the stored queue, end to end', () => {
     await signInElsewhere('user-2');
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
     setKeyToLocalStore(
-      `gist.web.inbox.messages.${await sha256Hex('user-2')}`,
+      `gist.web.inbox.messages.${sha256Hex('user-2')}`,
       [INBOX_MESSAGE],
       new Date(Date.now() + MINUTE)
     );
@@ -607,7 +606,7 @@ describe('the stored queue, end to end', () => {
     // What the other tab's dismissal leaves in storage; the stored queue still
     // lists the message until the next answer from Gist.
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
-    setKeyToLocalStore(`gist.web.message.user.${await sha256Hex('user-1')}.seen`, ['queue-1']);
+    setKeyToLocalStore(`gist.web.message.user.${sha256Hex('user-1')}.seen`, ['queue-1']);
     document.dispatchEvent(new Event('visibilitychange'));
     await advance(400);
 
