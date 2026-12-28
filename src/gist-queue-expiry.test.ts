@@ -557,6 +557,24 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('shows a fetched message even when storing it takes longer than reading the queue back', async () => {
+    const hashSlowly = async (_algorithm: AlgorithmIdentifier, data: BufferSource) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return sha256(data);
+    };
+    queueAnswers.push(() => {
+      // The next two hashes are for the user queue and broadcasts this answer stores.
+      vi.mocked(crypto.subtle.digest)
+        .mockImplementationOnce(hashSlowly)
+        .mockImplementationOnce(hashSlowly);
+      return queueOf([MESSAGE], 600)();
+    });
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+
+    expect(onScreen()).toEqual(['queue-1']);
+  });
+
   it('takes down a persistent message on screen once Gist answers without it', async () => {
     // The message is canceled between the 304 and the last fetch.
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600), notModified(600), queueOf([], 600));

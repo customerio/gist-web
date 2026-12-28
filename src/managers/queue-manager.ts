@@ -412,13 +412,15 @@ async function checkQueueThroughPolling(): Promise<void> {
             // A push that landed while the fetch was out can be newer than this
             // answer, so it stays. Pushes carry only the user's own queue, so
             // broadcasts always come from the answer.
+            const storeWrites = [updateBroadcastsLocalStore(inAppMessages)];
             if (pushesReceived.queue === pushesBefore.queue) {
-              updateQueueLocalStore(inAppMessages);
+              storeWrites.push(updateQueueLocalStore(inAppMessages));
             }
-            updateBroadcastsLocalStore(inAppMessages);
             if (pushesReceived.inbox === pushesBefore.inbox) {
               updateInboxMessagesLocalStore(inboxMessages);
             }
+            // checkMessageQueue() below reads both back.
+            await Promise.all(storeWrites);
             confirmStream(stream);
           } else if (response.status === 304) {
             log('304 response, using local store.');
