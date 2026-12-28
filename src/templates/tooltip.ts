@@ -2,6 +2,8 @@ import type { ResolvedMessageProperties } from '../types';
 
 export const ARROW_SIZE = 10;
 
+const ARROW_OVERLAP = 1;
+
 function getArrowClass(tooltipPosition: string): string {
   switch (tooltipPosition) {
     case 'top':
@@ -73,10 +75,10 @@ export function tooltipHTMLTemplate(
                 width: 0;
                 height: 0;
                 position: absolute;
-                z-index: 1;
+                z-index: -1;
             }
             ${scope}.gist-tooltip-arrow.gist-arrow-bottom {
-                bottom: 0;
+                bottom: ${ARROW_OVERLAP}px;
                 left: 50%;
                 transform: translateX(-50%) translateY(100%);
                 border-left: ${ARROW_SIZE}px solid transparent;
@@ -92,7 +94,7 @@ export function tooltipHTMLTemplate(
                 border-bottom: ${ARROW_SIZE}px solid var(--gist-tooltip-arrow-fill);
             }
             ${scope}.gist-tooltip-arrow.gist-arrow-right {
-                right: 0;
+                right: ${ARROW_OVERLAP}px;
                 top: 50%;
                 transform: translateY(-50%) translateX(100%);
                 border-top: ${ARROW_SIZE}px solid transparent;
