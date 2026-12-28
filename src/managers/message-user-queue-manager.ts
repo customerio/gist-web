@@ -49,6 +49,20 @@ export async function getMessagesFromLocalStore(): Promise<GistMessage[]> {
   return storedMessages.filter((message) => !seenMessages.includes(message.queueId ?? ''));
 }
 
+// Leaves out seen messages, as getMessagesFromLocalStore does. Null when no queue
+// is stored: a missing copy says nothing about what is still queued.
+export async function getStoredQueueIds(): Promise<Set<string> | null> {
+  const userQueueLocalStoreName = await getUserQueueLocalStoreName();
+  if (!userQueueLocalStoreName) return null;
+
+  const storedMessages = getKeyFromLocalStore(userQueueLocalStoreName) as GistMessage[] | null;
+  if (storedMessages === null) return null;
+
+  const queuedIds = new Set(storedMessages.map((message) => message.queueId ?? ''));
+  for (const seenId of await getSeenMessagesFromLocalStore()) queuedIds.delete(seenId);
+  return queuedIds;
+}
+
 export async function markUserQueueMessageAsSeen(queueId: string): Promise<void> {
   const userSeenQueueLocalStoreName = await getUserSeenQueueLocalStoreName();
   if (!userSeenQueueLocalStoreName) return;
