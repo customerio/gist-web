@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type GistClass from './gist';
 import type { GistConfig } from './types';
@@ -172,9 +173,15 @@ async function storedQueueIds(): Promise<{ inApp: string[]; inbox: string[] }> {
 
 const shownQueueIds = () => Gist.currentMessages.map((message) => message.queueId);
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+function sha256(data: BufferSource): ArrayBuffer {
+  const digest = createHash('sha256')
+    .update(data as Uint8Array)
+    .digest();
+  return Uint8Array.from(digest).buffer;
+}
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 function onRejected(listener: (event: unknown) => void = () => {}) {
@@ -186,6 +193,8 @@ function onRejected(listener: (event: unknown) => void = () => {}) {
 describe('the user JWT, end to end', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
+    // WebCrypto hashes off-thread, which the fake clock doesn't wait for.
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_algorithm, data) => sha256(data));
     vi.resetModules();
     localStorage.clear();
     sessionStorage.clear();
@@ -259,8 +268,8 @@ describe('the user JWT, end to end', () => {
     await setup();
     await advance(100);
 
-    expect(localStorage.getItem(`gist.web.message.user.${await sha256Hex(ALICE)}`)).not.toBeNull();
-    expect(localStorage.getItem(`gist.web.message.user.${await sha256Hex('user-1')}`)).toBeNull();
+    expect(localStorage.getItem(`gist.web.message.user.${sha256Hex(ALICE)}`)).not.toBeNull();
+    expect(localStorage.getItem(`gist.web.message.user.${sha256Hex('user-1')}`)).toBeNull();
   });
 
   describe('signing in', () => {

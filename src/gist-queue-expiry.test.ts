@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type GistClass from './gist';
 
@@ -109,12 +110,6 @@ class FakeEventSource {
 }
 
 const onScreen = () => Gist.currentMessages.map((message) => message.queueId);
-
-// The queue loop hashes the user token with WebCrypto between an answer and the
-// screen, which settles outside the fake clock, so the screen is polled.
-async function expectOnScreen(queueIds: string[]): Promise<void> {
-  await vi.waitFor(() => expect(onScreen()).toEqual(queueIds));
-}
 const queueCalls = () => fetchMock.mock.calls.filter(([url]) => url.includes(QUEUE_PATH));
 
 async function advance(ms: number): Promise<void> {
@@ -150,9 +145,15 @@ async function storedValue(key: string): Promise<unknown> {
   return getKeyFromLocalStore(key);
 }
 
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+function sha256(data: BufferSource): ArrayBuffer {
+  const digest = createHash('sha256')
+    .update(data as Uint8Array)
+    .digest();
+  return Uint8Array.from(digest).buffer;
+}
+
+function sha256Hex(text: string): string {
+  return createHash('sha256').update(text).digest('hex');
 }
 
 // The user queue, broadcasts and inbox gist-web holds for the visitor, read the
@@ -172,6 +173,8 @@ async function storedQueueIds(): Promise<Record<'inApp' | 'broadcasts' | 'inbox'
 describe('the stored queue, end to end', () => {
   beforeEach(async () => {
     vi.useFakeTimers();
+    // WebCrypto hashes off-thread, which the fake clock doesn't wait for.
+    vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_algorithm, data) => sha256(data));
     vi.resetModules();
     localStorage.clear();
     sessionStorage.clear();
@@ -333,7 +336,7 @@ describe('the stored queue, end to end', () => {
       notModified(600, true),
       queue(600, true)
     );
-    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+    localStorage.removeItem(`gist.web.inbox.messages.${sha256Hex('user-1')}`);
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
     expect((await storedQueueIds()).inbox).toEqual([]);
@@ -352,7 +355,7 @@ describe('the stored queue, end to end', () => {
     const stream = await setupOnSse(queue(600, true), notModified(600, true), queue(600, true));
     stream.emit('connected', JSON.stringify({ heartbeat: 30 }));
     await advance(100);
-    localStorage.removeItem(`gist.web.inbox.messages.${await sha256Hex('user-1')}`);
+    localStorage.removeItem(`gist.web.inbox.messages.${sha256Hex('user-1')}`);
 
     for (let elapsed = 0; elapsed < 11 * MINUTE; elapsed += 30_000) {
       stream.emit('heartbeat');
@@ -372,7 +375,7 @@ describe('the stored queue, end to end', () => {
     await signInElsewhere('user-2');
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
     setKeyToLocalStore(
-      `gist.web.inbox.messages.${await sha256Hex('user-2')}`,
+      `gist.web.inbox.messages.${sha256Hex('user-2')}`,
       [INBOX_MESSAGE],
       new Date(Date.now() + MINUTE)
     );
@@ -553,6 +556,24 @@ describe('the stored queue, end to end', () => {
     expect(await storedQueueIds()).toEqual(EVERYTHING);
   });
 
+  it('shows a fetched message even when storing it takes longer than reading the queue back', async () => {
+    const hashSlowly = async (_algorithm: AlgorithmIdentifier, data: BufferSource) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return sha256(data);
+    };
+    queueAnswers.push(() => {
+      // The next two hashes are for the user queue and broadcasts this answer stores.
+      vi.mocked(crypto.subtle.digest)
+        .mockImplementationOnce(hashSlowly)
+        .mockImplementationOnce(hashSlowly);
+      return queueOf([MESSAGE], 600)();
+    });
+    await Gist.setup({ siteId: 'site-1', env: 'prod' });
+    await advance(100);
+
+    expect(onScreen()).toEqual(['queue-1']);
+  });
+
   it('takes down a persistent message on screen once Gist answers without it', async () => {
     // The message is canceled between the 304 and the last fetch.
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600), notModified(600), queueOf([], 600));
@@ -560,7 +581,7 @@ describe('the stored queue, end to end', () => {
     const dismissed = vi.fn();
     Gist.events.on('messageDismissed', dismissed);
     await advance(100);
-    await expectOnScreen(['queue-1']);
+    expect(onScreen()).toEqual(['queue-1']);
 
     await advance(11 * MINUTE);
     expect(queueCalls()).toHaveLength(2);
@@ -568,7 +589,7 @@ describe('the stored queue, end to end', () => {
 
     await advance(11 * MINUTE);
     expect(queueCalls()).toHaveLength(3);
-    await expectOnScreen([]);
+    expect(onScreen()).toEqual([]);
     expect(document.querySelector('#gist-embed-message')).toBeNull();
     // Gist already dropped the message, so the site hears of no dismissal and
     // Gist of no view.
@@ -580,15 +601,16 @@ describe('the stored queue, end to end', () => {
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 600));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
     await advance(100);
-    await expectOnScreen(['queue-1']);
+    expect(onScreen()).toEqual(['queue-1']);
 
     // What the other tab's dismissal leaves in storage; the stored queue still
     // lists the message until the next answer from Gist.
     const { setKeyToLocalStore } = await import('./utilities/local-storage');
-    setKeyToLocalStore(`gist.web.message.user.${await sha256Hex('user-1')}.seen`, ['queue-1']);
+    setKeyToLocalStore(`gist.web.message.user.${sha256Hex('user-1')}.seen`, ['queue-1']);
     document.dispatchEvent(new Event('visibilitychange'));
+    await advance(400);
 
-    await expectOnScreen([]);
+    expect(onScreen()).toEqual([]);
     expect(queueCalls()).toHaveLength(1);
   });
 
@@ -597,7 +619,7 @@ describe('the stored queue, end to end', () => {
     queueAnswers.push(queueOf([PERSISTENT_MESSAGE], 65 * 60), notModified(65 * 60));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
     await advance(100);
-    await expectOnScreen(['queue-1']);
+    expect(onScreen()).toEqual(['queue-1']);
 
     await advance(66 * MINUTE);
 
@@ -610,7 +632,7 @@ describe('the stored queue, end to end', () => {
     queueAnswers.push(queueOf([MESSAGE], 600), queueOf([], 600));
     await Gist.setup({ siteId: 'site-1', env: 'prod' });
     await advance(100);
-    await expectOnScreen(['queue-1']);
+    expect(onScreen()).toEqual(['queue-1']);
 
     await advance(11 * MINUTE);
 
@@ -624,7 +646,7 @@ describe('the stored queue, end to end', () => {
     try {
       await Gist.setup({ siteId: 'site-1', env: 'prod' });
       await advance(100);
-      await expectOnScreen(['queue-1']);
+      expect(onScreen()).toEqual(['queue-1']);
 
       await advance(11 * MINUTE);
 
