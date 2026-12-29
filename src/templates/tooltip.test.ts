@@ -205,6 +205,16 @@ describe('tooltipHTMLTemplate', () => {
     expect(html).toContain('filter: drop-shadow(var(--gist-tooltip-shadow))');
   });
 
+  it('tucks the bottom and right arrows under the frame to hide sub-pixel gaps', () => {
+    const html = tooltipHTMLTemplate('el', makeProps(), 'https://example.com');
+
+    expect(html).toMatch(/\.gist-tooltip-arrow \{[^}]*z-index: -1;/);
+    expect(html).toMatch(/\.gist-arrow-bottom \{\s*bottom: 1px;/);
+    expect(html).toMatch(/\.gist-arrow-right \{\s*right: 1px;/);
+    expect(html).toMatch(/\.gist-arrow-top \{\s*top: 0;/);
+    expect(html).toMatch(/\.gist-arrow-left \{\s*left: 0;/);
+  });
+
   it('uses position: absolute on the wrapper', () => {
     const html = tooltipHTMLTemplate('el', makeProps(), 'https://example.com');
 
